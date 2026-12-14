@@ -19,15 +19,18 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RULE_ENGINE_SWIFT = ROOT / "Shared" / "RuleEngine.swift"
 OUTPUT_JSON = ROOT / "ShieldPadBlocker" / "Resources" / "blockerList.json"
 
-MAX_TOTAL_RULES = 6000
+MAX_TOTAL_RULES = 12000
 MAX_CSS_SELECTORS_PER_RULE = 25
 
-# Official open-source AdGuard & Peter Lowe filter lists (priority order: popups & mobile first).
+# Official open-source AdGuard, Peter Lowe & EasyList filter lists (priority order: popups, mobile, annoyances first).
 ADGUARD_FILTER_URLS = [
     ("AdGuard Popups Filter", "https://filters.adtidy.org/extension/safari/filters/18.txt", True),
     ("AdGuard Mobile Ads Filter", "https://filters.adtidy.org/extension/safari/filters/11.txt", False),
+    ("AdGuard Annoyances Filter", "https://filters.adtidy.org/extension/safari/filters/14.txt", False),
     ("Peter Lowe Ad/Tracker List", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext", False),
     ("AdGuard Base Filter", "https://filters.adtidy.org/extension/safari/filters/2.txt", False),
+    ("AdGuard Tracking Protection", "https://filters.adtidy.org/extension/safari/filters/3.txt", False),
+    ("EasyList", "https://easylist.to/easylist/easylist.txt", False),
 ]
 
 # Never accidentally block essential web infrastructure, auth, CDNs, or Apple services.

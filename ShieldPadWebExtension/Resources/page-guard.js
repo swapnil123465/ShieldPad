@@ -140,7 +140,77 @@
     window.addEventListener(evt, recordUserGesture, { capture: true, passive: true });
   });
 
-  // 1) Neuter known popunder loader globals before ad scripts initialize them.
+  // 1) Anti-adblock defusal (AdGuard set-constant style) so sites don't show "Disable Adblocker" walls.
+  const ANTI_ADBLOCK_CONSTANTS = [
+    ["canRunAds", true],
+    ["isAdBlockActive", false],
+    ["adBlockEnabled", false],
+    ["adblock", false],
+    ["noBlocker", true],
+    ["google_ad_status", 1]
+  ];
+  for (const [key, val] of ANTI_ADBLOCK_CONSTANTS) {
+    try {
+      if (!(key in window)) {
+        Object.defineProperty(window, key, {
+          configurable: true,
+          get() {
+            return val;
+          },
+          set() {}
+        });
+      }
+    } catch (_) {}
+  }
+
+  // Stub FuckAdBlock / BlockAdBlock detector libraries cleanly.
+  const noopAdblockDetector = {
+    onDetected() { return this; },
+    onNotDetected(fn) {
+      if (typeof fn === "function") setTimeout(fn, 0);
+      return this;
+    },
+    on(detected, fn) {
+      if (!detected && typeof fn === "function") setTimeout(fn, 0);
+      return this;
+    },
+    check() { return false; },
+    setOption() { return this; }
+  };
+  for (const detectorName of ["fuckAdBlock", "blockAdBlock", "sniffAdBlock"]) {
+    try {
+      Object.defineProperty(window, detectorName, {
+        configurable: true,
+        get() { return noopAdblockDetector; },
+        set() {}
+      });
+    } catch (_) {}
+  }
+
+  // 2) Block spammy web push notification prompts (Notification.requestPermission & PushManager.subscribe).
+  try {
+    if (typeof window.Notification !== "undefined") {
+      Object.defineProperty(window.Notification, "permission", {
+        configurable: true,
+        get() { return "denied"; }
+      });
+      window.Notification.requestPermission = function (cb) {
+        notifyBlocked("push-notification-prompt", window.location.hostname, "");
+        if (typeof cb === "function") {
+          try { cb("denied"); } catch (_) {}
+        }
+        return Promise.resolve("denied");
+      };
+    }
+    if (typeof window.PushManager !== "undefined" && window.PushManager.prototype) {
+      window.PushManager.prototype.subscribe = function () {
+        notifyBlocked("push-subscribe", window.location.hostname, "");
+        return Promise.reject(new DOMException("Notifications blocked by ShieldPad", "NotAllowedError"));
+      };
+    }
+  } catch (_) {}
+
+  // 3) Neuter known popunder loader globals before ad scripts initialize them.
   const POPUNDER_GLOBALS = [
     "PopAds",
     "_pop",

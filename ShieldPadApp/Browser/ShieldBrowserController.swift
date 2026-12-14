@@ -90,6 +90,11 @@ final class ShieldBrowserController: NSObject, ObservableObject {
             ucc.addUserScript(guardScript)
         }
 
+        let allSelectors = (RuleEngine.cosmeticAdSelectors + RuleEngine.annoyanceSelectors)
+            .joined(separator: ", ")
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "`", with: "\\`")
+
         let bridgeSource = """
         (() => {
           window.addEventListener('shieldpad:blocked', (e) => {
@@ -103,16 +108,64 @@ final class ShieldBrowserController: NSObject, ObservableObject {
             } catch (_) {}
           });
 
+          const injectCosmeticCSS = () => {
+            if (document.getElementById('shieldpad-cosmetic-css')) return;
+            const style = document.createElement('style');
+            style.id = 'shieldpad-cosmetic-css';
+            style.textContent = `\(allSelectors) { display: none !important; visibility: hidden !important; pointer-events: none !important; }`;
+            (document.head || document.documentElement).appendChild(style);
+          };
+          injectCosmeticCSS();
+
+          const AD_FRAME_RE = /(?:doubleclick\\.net|googlesyndication\\.com|adnxs\\.com|amazon-adsystem\\.com|taboola\\.com|outbrain\\.com|criteo\\.|popads\\.net|popcash\\.net|propellerads\\.com|exoclick\\.com|adsterra\\.com|mgid\\.com|revcontent\\.com|hilltopads\\.|clickadu\\.com|admaven\\.com|monetag\\.com|highperformanceformat\\.|topcreativeformat\\.|bidgear\\.com|magsrv\\.com|pemsrv\\.com|adtng\\.com|realsrv\\.com|tsyndicate\\.com|imasdk\\.googleapis\\.com|inpagepush\\.com|notix\\.io|adskeeper\\.)/i;
+
+          const unlockScroll = () => {
+            for (const el of [document.documentElement, document.body]) {
+              if (!el) continue;
+              const cs = window.getComputedStyle(el);
+              if (cs.overflow === 'hidden' || cs.overflowY === 'hidden') {
+                el.style.setProperty('overflow', 'auto', 'important');
+                el.style.setProperty('overflow-y', 'auto', 'important');
+              }
+            }
+          };
+
           const stripOverlays = () => {
+            injectCosmeticCSS();
             if (!document.body) return;
+
+            // 1) Remove dynamically injected ad & video-ad iframes
+            const frames = document.querySelectorAll('iframe:not([data-sp-checked])');
+            for (const f of frames) {
+              f.setAttribute('data-sp-checked', '1');
+              const src = f.getAttribute('src') || '';
+              const tag = (f.id || '') + ' ' + (typeof f.className === 'string' ? f.className : '');
+              if (AD_FRAME_RE.test(src) || /(?:google_ads_iframe|aswift_|taboola|outbrain|ad_frame|popunder|adsterra|exoclick|inpage[-_]?push|interstitial)/i.test(tag)) {
+                f.remove();
+                try {
+                  window.webkit.messageHandlers.shieldPadBridge.postMessage({ type: 'blocked', kind: 'ad-iframe', target: '', url: '' });
+                } catch (_) {}
+              }
+            }
+
+            // 2) Strip empty transparent clickjacking traps and obvious interstitial/anti-adblock overlays
             const vw = window.innerWidth, vh = window.innerHeight;
             if (vw <= 0 || vh <= 0) return;
-            const nodes = document.querySelectorAll('body > a, a[target="_blank"], div[style*="z-index"]');
+            const nodes = document.querySelectorAll('body > a, a[target="_blank"], div[style*="z-index"], [class*="interstitial"], [id*="interstitial"], [class*="adblock"], [id*="adblock"], [class*="inpage-push"]');
             for (const el of nodes) {
               const s = window.getComputedStyle(el);
               if (s.display === 'none' || s.visibility === 'hidden' || s.pointerEvents === 'none') continue;
               if (s.position !== 'fixed' && s.position !== 'absolute') continue;
               const z = parseInt(s.zIndex, 10);
+              const marker = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+              if (/(?:interstitial|popup-ad|ad-overlay|adblock-warning|adblock-notice|adblock-modal|anti-adblock|inpage-push|fc-ab-root)/i.test(marker)) {
+                el.remove();
+                unlockScroll();
+                try {
+                  window.webkit.messageHandlers.shieldPadBridge.postMessage({ type: 'blocked', kind: 'overlay', target: '', url: '' });
+                } catch (_) {}
+                continue;
+              }
               if (Number.isNaN(z) || z < 100) continue;
               const r = el.getBoundingClientRect();
               if (r.width < vw * 0.65 || r.height < vh * 0.65) continue;
@@ -122,6 +175,7 @@ final class ShieldBrowserController: NSObject, ObservableObject {
               const hasRealContent = Boolean(el.querySelector('a, button, input, textarea, select, form, video, img'));
               if (!hasRealContent && (op <= 0.05 || (transparentBg && textLen < 10))) {
                 el.remove();
+                unlockScroll();
                 try {
                   window.webkit.messageHandlers.shieldPadBridge.postMessage({ type: 'blocked', kind: 'overlay', target: '', url: '' });
                 } catch (_) {}
