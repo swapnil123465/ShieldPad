@@ -14,8 +14,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate WebKit Content Blocker rules
-        run: python3 scripts/generate_blocker_list.py
+      - name: Fetch & compile AdGuard + EasyList WebKit Content Blocker rules
+        run: python3 scripts/generate_blocker_list.py --fetch-adguard
 
       - name: Install XcodeGen
         run: brew install xcodegen

@@ -8,6 +8,7 @@ const els = {
   pageCount: document.getElementById("pageCount"),
   totalCount: document.getElementById("totalCount"),
   togglePopups: document.getElementById("togglePopups"),
+  toggleStrict: document.getElementById("toggleStrict"),
   toggleCosmetic: document.getElementById("toggleCosmetic"),
   toggleAnnoyances: document.getElementById("toggleAnnoyances"),
   zapBtn: document.getElementById("zapBtn"),
@@ -23,6 +24,7 @@ function renderState(state) {
   els.pageCount.textContent = String(state.tabBlocked || 0);
   els.totalCount.textContent = String(state.totalBlocked || 0);
   els.togglePopups.checked = state.blockPopups !== false;
+  els.toggleStrict.checked = state.strictMode !== false;
   els.toggleCosmetic.checked = state.blockCosmetic !== false;
   els.toggleAnnoyances.checked = state.blockAnnoyances !== false;
 
@@ -78,12 +80,14 @@ async function pushToggles() {
     tabId: activeTabId,
     hostname: activeHost,
     blockPopups: els.togglePopups.checked,
+    strictMode: els.toggleStrict.checked,
     blockCosmetic: els.toggleCosmetic.checked,
     blockAnnoyances: els.toggleAnnoyances.checked
   });
 }
 
 els.togglePopups.addEventListener("change", pushToggles);
+els.toggleStrict.addEventListener("change", pushToggles);
 els.toggleCosmetic.addEventListener("change", pushToggles);
 els.toggleAnnoyances.addEventListener("change", pushToggles);
 

@@ -329,72 +329,97 @@ enum RuleEngine {
         return "^https?://([^/]+\\.)?\(escaped)[:/]"
     }
 
+    /// Loads the pre-compiled AdGuard + EasyList + ShieldPad ruleset bundled into the app.
+    static func loadBundledRules() -> [ContentBlockerRule] {
+        guard let url = Bundle.main.url(forResource: "blockerList", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let decoded = try? JSONDecoder().decode([ContentBlockerRule].self, from: data),
+              !decoded.isEmpty else {
+            return []
+        }
+        return decoded
+    }
+
     static func compileRules(for settings: ProtectionSettings) -> [ContentBlockerRule] {
         var rules: [ContentBlockerRule] = []
 
-        if settings.blockAds {
-            for domain in adNetworkDomains {
+        // Prefer the rich bundled AdGuard/EasyList ruleset whenever core ad or popup blocking is enabled.
+        let bundled = loadBundledRules()
+        if !bundled.isEmpty && (settings.blockAds || settings.blockPopupsAndRedirects) {
+            rules = bundled.filter { rule in
+                if rule.action.type == "css-display-none" {
+                    return settings.blockCosmeticOverlays || settings.blockAnnoyancesAndCookieNags
+                }
+                if !settings.blockTrackers && rule.trigger.loadType == ["third-party"] {
+                    return false
+                }
+                return true
+            }
+        } else {
+            if settings.blockAds {
+                for domain in adNetworkDomains {
+                    rules.append(
+                        ContentBlockerRule(
+                            trigger: .init(urlFilter: domainRegex(domain)),
+                            action: .init(type: "block")
+                        )
+                    )
+                }
+                for pattern in genericAdURLPatterns {
+                    rules.append(
+                        ContentBlockerRule(
+                            trigger: .init(urlFilter: pattern, loadType: ["third-party"]),
+                            action: .init(type: "block")
+                        )
+                    )
+                }
+            }
+
+            if settings.blockPopupsAndRedirects {
+                for domain in popupAndMalvertisingDomains {
+                    rules.append(
+                        ContentBlockerRule(
+                            trigger: .init(urlFilter: domainRegex(domain)),
+                            action: .init(type: "block")
+                        )
+                    )
+                }
+            }
+
+            if settings.blockTrackers {
+                for domain in trackerDomains {
+                    rules.append(
+                        ContentBlockerRule(
+                            trigger: .init(urlFilter: domainRegex(domain), loadType: ["third-party"]),
+                            action: .init(type: "block")
+                        )
+                    )
+                }
+            }
+
+            if settings.blockCosmeticOverlays {
                 rules.append(
                     ContentBlockerRule(
-                        trigger: .init(urlFilter: domainRegex(domain)),
-                        action: .init(type: "block")
+                        trigger: .init(urlFilter: ".*"),
+                        action: .init(
+                            type: "css-display-none",
+                            selector: cosmeticAdSelectors.joined(separator: ", ")
+                        )
                     )
                 )
             }
-            for pattern in genericAdURLPatterns {
+
+            if settings.blockAnnoyancesAndCookieNags {
                 rules.append(
                     ContentBlockerRule(
-                        trigger: .init(urlFilter: pattern, loadType: ["third-party"]),
-                        action: .init(type: "block")
+                        trigger: .init(urlFilter: ".*"),
+                        action: .init(
+                            type: "css-display-none",
+                            selector: annoyanceSelectors.joined(separator: ", ")
+                        )
                     )
                 )
             }
-        }
-
-        if settings.blockPopupsAndRedirects {
-            for domain in popupAndMalvertisingDomains {
-                rules.append(
-                    ContentBlockerRule(
-                        trigger: .init(urlFilter: domainRegex(domain)),
-                        action: .init(type: "block")
-                    )
-                )
-            }
-        }
-
-        if settings.blockTrackers {
-            for domain in trackerDomains {
-                rules.append(
-                    ContentBlockerRule(
-                        trigger: .init(urlFilter: domainRegex(domain), loadType: ["third-party"]),
-                        action: .init(type: "block")
-                    )
-                )
-            }
-        }
-
-        if settings.blockCosmeticOverlays {
-            rules.append(
-                ContentBlockerRule(
-                    trigger: .init(urlFilter: ".*"),
-                    action: .init(
-                        type: "css-display-none",
-                        selector: cosmeticAdSelectors.joined(separator: ", ")
-                    )
-                )
-            )
-        }
-
-        if settings.blockAnnoyancesAndCookieNags {
-            rules.append(
-                ContentBlockerRule(
-                    trigger: .init(urlFilter: ".*"),
-                    action: .init(
-                        type: "css-display-none",
-                        selector: annoyanceSelectors.joined(separator: ", ")
-                    )
-                )
-            )
         }
 
         // User-added custom blocked domains

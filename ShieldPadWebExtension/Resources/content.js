@@ -10,6 +10,7 @@
   let config = {
     enabledOnSite: true,
     blockPopups: true,
+    strictMode: true,
     blockCosmetic: true,
     blockAnnoyances: true,
     zappedSelectors: []
@@ -45,6 +46,13 @@
     ".popup-ad",
     ".interstitial-ad",
     ".sponsored-ad",
+    ".ad-overlay",
+    ".popunder",
+    "[id^='ad-']",
+    "[id*='ads_banner']",
+    "[class*='sticky-banner']",
+    "[class*='floating-banner']",
+    "[class*='inpage-push']",
     "iframe[src*='doubleclick.net']",
     "iframe[src*='googlesyndication.com']",
     "iframe[src*='adnxs.com']",
@@ -52,7 +60,14 @@
     "iframe[src*='taboola.com']",
     "iframe[src*='outbrain.com']",
     "iframe[src*='popads.net']",
-    "iframe[src*='exoclick.com']"
+    "iframe[src*='exoclick.com']",
+    "iframe[src*='adsterra.com']",
+    "iframe[src*='propeller']",
+    "iframe[src*='highperformanceformat']",
+    "iframe[src*='topcreativeformat']",
+    "iframe[src*='bidgear.com']",
+    "iframe[src*='magsrv.com']",
+    "iframe[src*='pemsrv.com']"
   ];
 
   const ANNOYANCE_SELECTORS = [
@@ -70,10 +85,12 @@
     ".newsletter-popup",
     ".newsletter-modal",
     ".exit-intent-popup",
-    ".subscribe-overlay"
+    ".subscribe-overlay",
+    ".fc-ab-root",
+    ".adblock-modal"
   ];
 
-  const AD_IFRAME_SRC_RE = /(?:doubleclick\.net|googlesyndication\.com|adnxs\.com|amazon-adsystem\.com|taboola\.com|outbrain\.com|criteo\.|popads\.net|popcash\.net|propellerads\.com|exoclick\.com|adsterra\.com|mgid\.com|revcontent\.com|hilltopads\.|clickadu\.com|admaven\.com)/i;
+  const AD_IFRAME_SRC_RE = /(?:doubleclick\.net|googlesyndication\.com|adnxs\.com|amazon-adsystem\.com|taboola\.com|outbrain\.com|criteo\.|popads\.net|popcash\.net|propellerads\.com|exoclick\.com|adsterra\.com|mgid\.com|revcontent\.com|hilltopads\.|clickadu\.com|admaven\.com|monetag\.com|highperformanceformat\.|topcreativeformat\.|bidgear\.com|magsrv\.com|pemsrv\.com|adtng\.com|realsrv\.com|tsyndicate\.com)/i;
 
   function queueBlockedReport(count = 1) {
     blockedThisPage += count;
@@ -92,7 +109,8 @@
       new CustomEvent("shieldpad:config", {
         detail: {
           enabled: config.enabledOnSite,
-          blockPopups: config.blockPopups
+          blockPopups: config.blockPopups,
+          strictMode: config.strictMode
         }
       })
     );
@@ -153,10 +171,10 @@
       for (const frame of iframes) {
         frame.setAttribute("data-shieldpad-checked", "1");
         const src = frame.getAttribute("src") || "";
-        const idAndClass = `${frame.id || ""} ${frame.className || ""}`;
+        const idAndClass = `${frame.id || ""} ${typeof frame.className === "string" ? frame.className : ""}`;
         if (
           AD_IFRAME_SRC_RE.test(src) ||
-          /(?:google_ads_iframe|aswift_|taboola|outbrain|ad_frame|popunder)/i.test(idAndClass)
+          /(?:google_ads_iframe|aswift_|taboola|outbrain|ad_frame|popunder|adsterra|exoclick)/i.test(idAndClass)
         ) {
           frame.remove();
           removed += 1;
@@ -164,44 +182,48 @@
       }
     }
 
-    // 2) Neutralize transparent full-screen clickjacking overlays
+    // 2) Neutralize transparent/empty clickjacking overlays (even with low z-index >= 10)
     if (config.blockPopups || config.blockCosmetic) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       if (vw > 0 && vh > 0) {
         const candidates = document.querySelectorAll(
-          "a[target='_blank'], div[style*='fixed'], div[style*='z-index'], aside[style*='fixed']"
+          "body > a, body > div, body > aside, body > section, a[target='_blank'], div[style*='fixed'], div[style*='z-index']"
         );
         for (const el of candidates) {
           if (el.id && el.id.startsWith("shieldpad-")) continue;
           const style = window.getComputedStyle(el);
-          if (style.display === "none" || style.visibility === "hidden") continue;
+          if (style.display === "none" || style.visibility === "hidden" || style.pointerEvents === "none") continue;
           if (style.position !== "fixed" && style.position !== "absolute") continue;
 
           const zIndex = parseInt(style.zIndex, 10);
-          if (Number.isNaN(zIndex) || zIndex < 900) continue;
+          if (Number.isNaN(zIndex) || zIndex < 10) continue;
 
           const rect = el.getBoundingClientRect();
-          const coversMostViewport = rect.width >= vw * 0.65 && rect.height >= vh * 0.65;
-          if (!coversMostViewport) continue;
+          const coversLargeArea = rect.width >= vw * 0.5 && rect.height >= vh * 0.5;
+          if (!coversLargeArea) continue;
 
           const opacity = parseFloat(style.opacity || "1");
           const isTransparentBg =
             style.backgroundColor === "rgba(0, 0, 0, 0)" ||
             style.backgroundColor === "transparent";
-          const hasMinimalText = (el.textContent || "").trim().length < 20;
+          const textLen = (el.textContent || "").trim().length;
+          const hasInteractiveForm = Boolean(el.querySelector("input, textarea, select, form, video"));
 
-          // Transparent full-viewport clickjacking trap
-          if ((opacity <= 0.05 || (isTransparentBg && hasMinimalText)) && el.tagName !== "BODY") {
+          // Transparent clickjacking trap sitting on top of the page (huge streaming-site trick)
+          if (!hasInteractiveForm && (opacity <= 0.08 || (isTransparentBg && textLen < 20))) {
             el.remove();
             removed += 1;
             unlockBodyScroll();
             continue;
           }
 
-          // Obvious ad-blocker/nag overlay with class/id keywords
+          // Obvious ad/interstitial/anti-adblock overlay
           const marker = `${el.id || ""} ${typeof el.className === "string" ? el.className : ""}`;
-          if (/(?:popup-ad|ad-overlay|interstitial|popunder|fc-ab-root|adblock-modal)/i.test(marker)) {
+          if (
+            zIndex >= 500 &&
+            /(?:popup-ad|ad-overlay|interstitial|popunder|fc-ab-root|adblock-modal|anti-adblock)/i.test(marker)
+          ) {
             el.remove();
             removed += 1;
             unlockBodyScroll();
@@ -224,7 +246,6 @@
     });
   }
 
-  // Build a stable CSS selector for the interactive Element Zapper.
   function buildSelectorForElement(el) {
     if (!el || el === document.body || el === document.documentElement) return null;
     if (el.id && /^[A-Za-z_][A-Za-z0-9_-]{1,60}$/.test(el.id)) {
@@ -384,7 +405,6 @@
     };
   }
 
-  // Receive commands from popup / background
   api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message !== "object") return;
 
@@ -408,7 +428,6 @@
     }
   });
 
-  // Bootstrap config from background worker as early as possible
   async function init() {
     try {
       const response = await api.runtime.sendMessage({
@@ -419,13 +438,14 @@
         config = {
           enabledOnSite: response.enabledOnSite !== false,
           blockPopups: response.blockPopups !== false,
+          strictMode: response.strictMode !== false,
           blockCosmetic: response.blockCosmetic !== false,
           blockAnnoyances: response.blockAnnoyances !== false,
           zappedSelectors: Array.isArray(response.zappedSelectors) ? response.zappedSelectors : []
         };
       }
     } catch (_) {
-      // Keep safe active defaults if service worker is waking up
+      // Keep strict active defaults if service worker is waking up
     }
 
     pushConfigToPageGuard();

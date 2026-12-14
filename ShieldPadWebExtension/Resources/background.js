@@ -4,6 +4,7 @@ const api = typeof browser !== "undefined" ? browser : chrome;
 
 const DEFAULT_STATE = {
   blockPopups: true,
+  strictMode: true,
   blockCosmetic: true,
   blockAnnoyances: true,
   allowlistedDomains: [],
@@ -81,13 +82,14 @@ async function broadcastTabConfig(tabId, hostname, state) {
       config: {
         enabledOnSite: !paused,
         blockPopups: state.blockPopups,
+        strictMode: state.strictMode,
         blockCosmetic: state.blockCosmetic,
         blockAnnoyances: state.blockAnnoyances,
         zappedSelectors: state.zappedByHost[host] || []
       }
     });
   } catch (_) {
-    // Tab may not have a content script (e.g. start page)
+    // Tab may not have a content script
   }
 }
 
@@ -120,6 +122,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({
           enabledOnSite: !paused,
           blockPopups: state.blockPopups,
+          strictMode: state.strictMode,
           blockCosmetic: state.blockCosmetic,
           blockAnnoyances: state.blockAnnoyances,
           zappedSelectors: state.zappedByHost[host] || []
@@ -152,6 +155,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
           hostname: host,
           paused,
           blockPopups: state.blockPopups,
+          strictMode: state.strictMode,
           blockCosmetic: state.blockCosmetic,
           blockAnnoyances: state.blockAnnoyances,
           tabBlocked: typeof tabId === "number" ? tabCounts.get(tabId) || 0 : 0,
@@ -190,6 +194,7 @@ api.runtime.onMessage.addListener((message, sender, sendResponse) => {
       case "UPDATE_TOGGLES": {
         const updated = {
           blockPopups: typeof message.blockPopups === "boolean" ? message.blockPopups : state.blockPopups,
+          strictMode: typeof message.strictMode === "boolean" ? message.strictMode : state.strictMode,
           blockCosmetic: typeof message.blockCosmetic === "boolean" ? message.blockCosmetic : state.blockCosmetic,
           blockAnnoyances:
             typeof message.blockAnnoyances === "boolean" ? message.blockAnnoyances : state.blockAnnoyances
