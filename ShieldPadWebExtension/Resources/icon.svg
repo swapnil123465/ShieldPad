@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="shieldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#257DF5"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </linearGradient>
+  </defs>
+  <path d="M64 10 L110 28 V62 C110 92 90 112 64 120 C38 112 18 92 18 62 V28 Z" fill="url(#shieldGrad)"/>
+  <path d="M56 80 L40 64 L47 57 L56 66 L81 41 L88 48 Z" fill="#FFFFFF"/>
+</svg>

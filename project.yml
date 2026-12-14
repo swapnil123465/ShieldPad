@@ -1,0 +1,123 @@
+name: ShieldPad
+options:
+  bundleIdPrefix: com.shieldpad
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  defaultConfig: Release
+  groupSortPosition: top
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    SUPPORTS_MACCATALYST: NO
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    GENERATE_INFOPLIST_FILE: NO
+
+targets:
+  ShieldPad:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ShieldPadApp
+        excludes:
+          - "Info.plist"
+          - "*.entitlements"
+      - path: Shared
+      - path: ShieldPadBlocker/Resources/blockerList.json
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shieldpad.app
+        INFOPLIST_FILE: ShieldPadApp/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShieldPadApp/ShieldPad.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+    dependencies:
+      - target: ShieldPadBlocker
+        embed: true
+      - target: ShieldPadWebExtension
+        embed: true
+      - sdk: SafariServices.framework
+
+  ShieldPadBlocker:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ShieldPadBlocker/ContentBlockerRequestHandler.swift
+      - path: Shared/SharedConstants.swift
+      - path: ShieldPadBlocker/Resources/blockerList.json
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shieldpad.app.ContentBlocker
+        INFOPLIST_FILE: ShieldPadBlocker/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShieldPadBlocker/ShieldPadBlocker.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    dependencies:
+      - sdk: SafariServices.framework
+
+  ShieldPadWebExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ShieldPadWebExtension/SafariWebExtensionHandler.swift
+      - path: Shared/SharedConstants.swift
+      - path: Shared/ProtectionSettings.swift
+      - path: ShieldPadWebExtension/Resources/manifest.json
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/background.js
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/content.js
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/page-guard.js
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/popup.html
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/popup.css
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/popup.js
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/icon.svg
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shieldpad.app.WebExtension
+        INFOPLIST_FILE: ShieldPadWebExtension/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ShieldPadWebExtension/ShieldPadWebExtension.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SKIP_INSTALL: YES
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"
+    dependencies:
+      - sdk: SafariServices.framework
+
+schemes:
+  ShieldPad:
+    build:
+      targets:
+        ShieldPad: all
+        ShieldPadBlocker: all
+        ShieldPadWebExtension: all
+    run:
+      config: Debug
+    archive:
+      config: Release

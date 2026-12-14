@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShieldPad</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="brand">
+        <img src="icon.svg" alt="ShieldPad" class="logo" />
+        <div>
+          <h1>ShieldPad</h1>
+          <p id="siteHost" class="host">Current page</p>
+        </div>
+      </div>
+      <span id="statusBadge" class="badge active">Active</span>
+    </header>
+
+    <section class="stats-grid">
+      <div class="stat-card">
+        <span id="pageCount" class="stat-value">0</span>
+        <span class="stat-label">Blocked here</span>
+      </div>
+      <div class="stat-card">
+        <span id="totalCount" class="stat-value">0</span>
+        <span class="stat-label">Total blocked</span>
+      </div>
+    </section>
+
+    <section class="card">
+      <label class="toggle-row">
+        <div>
+          <strong>Popup &amp; Redirect Shield</strong>
+          <small>Blocks window.open &amp; popunders</small>
+        </div>
+        <input id="togglePopups" type="checkbox" checked />
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <strong>Cosmetic Ad Hiding</strong>
+          <small>Removes ad frames &amp; overlays</small>
+        </div>
+        <input id="toggleCosmetic" type="checkbox" checked />
+      </label>
+
+      <label class="toggle-row">
+        <div>
+          <strong>Cookie &amp; Modal Nags</strong>
+          <small>Hides consent &amp; newsletter popups</small>
+        </div>
+        <input id="toggleAnnoyances" type="checkbox" checked />
+      </label>
+    </section>
+
+    <section class="actions">
+      <button id="zapBtn" class="btn primary">Zap Element on Page</button>
+      <button id="pauseBtn" class="btn secondary">Pause on This Site</button>
+      <button id="clearZappedBtn" class="btn ghost hidden">Reset Zapped Elements (0)</button>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

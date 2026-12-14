@@ -1,0 +1,11 @@
+# Xcode / Build outputs
+ShieldPad.xcodeproj/
+build/
+DerivedData/
+Payload/
+*.ipa
+*.xcarchive
+*.xcuserdata
+.DS_Store
+__pycache__/
+*.pyc
