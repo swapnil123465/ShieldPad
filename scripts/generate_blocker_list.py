@@ -4,10 +4,13 @@ Generates ShieldPadBlocker/Resources/blockerList.json from Shared/RuleEngine.swi
 plus (when --fetch-adguard is passed) official AdGuard & EasyList filter lists,
 and validates every single rule against Apple WebKit Content Blocker constraints.
 """
+from __future__ import annotations
+
 import argparse
 import json
 import pathlib
 import re
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -133,8 +136,18 @@ def fetch_text(url: str, timeout: int = 25) -> str | None:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return resp.read().decode("utf-8", errors="ignore")
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        print(f"Warning: could not fetch {url}: {exc}", file=sys.stderr)
-        return None
+        # Fallback to curl (handles macOS Keychain SSL certs reliably on GitHub runners)
+        try:
+            proc = subprocess.run(
+                ["curl", "-fsSL", "--max-time", str(timeout), url],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            return proc.stdout
+        except Exception as curl_exc:
+            print(f"Warning: could not fetch {url}: {exc} / {curl_exc}", file=sys.stderr)
+            return None
 
 
 def parse_adguard_list(
@@ -323,22 +336,37 @@ def main() -> int:
             )
             print(f"Merged {label}: +{d_cnt} domain rules, +{c_cnt} cosmetic selectors")
 
-        rules.extend(ext_domain_rules)
+        for r in ext_domain_rules:
+            try:
+                validate_rule(r, len(rules))
+                rules.append(r)
+            except ValueError:
+                continue
 
         for i in range(0, len(ext_global_css), MAX_CSS_SELECTORS_PER_RULE):
             chunk = ext_global_css[i : i + MAX_CSS_SELECTORS_PER_RULE]
-            rules.append({
+            cand = {
                 "trigger": {"url-filter": ".*"},
                 "action": {"type": "css-display-none", "selector": ", ".join(chunk)},
-            })
+            }
+            try:
+                validate_rule(cand, len(rules))
+                rules.append(cand)
+            except ValueError:
+                continue
 
         for dom, selectors in ext_scoped_css.items():
             if len(rules) >= MAX_TOTAL_RULES:
                 break
-            rules.append({
+            cand = {
                 "trigger": {"url-filter": ".*", "if-domain": [f"*{dom}"]},
                 "action": {"type": "css-display-none", "selector": ", ".join(selectors)},
-            })
+            }
+            try:
+                validate_rule(cand, len(rules))
+                rules.append(cand)
+            except ValueError:
+                continue
 
     # Final hard cap for fast WebKit DFA compilation
     if len(rules) > MAX_TOTAL_RULES:
