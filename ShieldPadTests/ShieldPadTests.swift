@@ -16,6 +16,7 @@ final class ShieldPadTests: XCTestCase {
         let decoded = try JSONDecoder().decode([ContentBlockerRule].self, from: Data(jsonString.utf8))
         XCTAssertGreaterThan(decoded.count, 200, "Expected at least 200 compiled content blocker rules")
 
+        let start = Date()
         let compiled: WKContentRuleList = try await withCheckedThrowingContinuation { continuation in
             WKContentRuleListStore.default().compileContentRuleList(
                 forIdentifier: "ShieldPadSimulatorTestRules",
@@ -24,10 +25,13 @@ final class ShieldPadTests: XCTestCase {
                 if let list {
                     continuation.resume(returning: list)
                 } else {
-                    continuation.resume(throwing: error ?? NSError(domain: "ShieldPadTests", code: -1))
+                    let message = error?.localizedDescription ?? "Unknown WebKit compile error"
+                    continuation.resume(throwing: NSError(domain: "ShieldPadTests", code: -1, userInfo: [NSLocalizedDescriptionKey: message]))
                 }
             }
         }
+        let elapsed = Date().timeIntervalSince(start)
+        print("ShieldPadTests: Compiled \(decoded.count) WebKit Content Blocker rules in \(String(format: "%.2f", elapsed))s")
         XCTAssertEqual(compiled.identifier, "ShieldPadSimulatorTestRules")
     }
 

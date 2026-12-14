@@ -19,17 +19,15 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 RULE_ENGINE_SWIFT = ROOT / "Shared" / "RuleEngine.swift"
 OUTPUT_JSON = ROOT / "ShieldPadBlocker" / "Resources" / "blockerList.json"
 
-MAX_TOTAL_RULES = 35000
+MAX_TOTAL_RULES = 6000
 MAX_CSS_SELECTORS_PER_RULE = 25
 
-# Official open-source AdGuard & EasyList filter lists (priority order: popups & mobile first).
+# Official open-source AdGuard & Peter Lowe filter lists (priority order: popups & mobile first).
 ADGUARD_FILTER_URLS = [
     ("AdGuard Popups Filter", "https://filters.adtidy.org/extension/safari/filters/18.txt", True),
     ("AdGuard Mobile Ads Filter", "https://filters.adtidy.org/extension/safari/filters/11.txt", False),
-    ("AdGuard Base Filter", "https://filters.adtidy.org/extension/safari/filters/2.txt", False),
-    ("AdGuard Tracking Protection", "https://filters.adtidy.org/extension/safari/filters/3.txt", False),
     ("Peter Lowe Ad/Tracker List", "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext", False),
-    ("EasyList", "https://easylist.to/easylist/easylist.txt", False),
+    ("AdGuard Base Filter", "https://filters.adtidy.org/extension/safari/filters/2.txt", False),
 ]
 
 # Never accidentally block essential web infrastructure, auth, CDNs, or Apple services.
@@ -313,18 +311,22 @@ def main() -> int:
             "action": {"type": "css-display-none", "selector": ", ".join(chunk)},
         })
 
-    # 2) Optional AdGuard & EasyList merge (enabled automatically in GitHub Actions build)
+    # 2) Optional AdGuard & Peter Lowe domain merge (enabled automatically in GitHub Actions build)
+    # Keep only verified network domain rules here (our tested cosmetic CSS selectors are already above)
+    # so Apple WebKit compiles blockerList.json in ~1-2 seconds without DFA state explosion.
     if args.fetch_adguard:
         ext_domain_rules: list[dict] = []
         ext_global_css: list[str] = []
         ext_scoped_css: dict[str, list[str]] = {}
-        max_ext_domains = MAX_TOTAL_RULES - len(rules) - 1500
+        max_ext_domains = MAX_TOTAL_RULES - len(rules)
 
         for label, url, is_popup_list in ADGUARD_FILTER_URLS:
+            if len(ext_domain_rules) >= max_ext_domains:
+                break
             content = fetch_text(url)
             if not content:
                 continue
-            d_cnt, c_cnt = parse_adguard_list(
+            d_cnt, _ = parse_adguard_list(
                 content,
                 is_popup_list=is_popup_list,
                 seen_domains=seen_domains,
@@ -334,37 +336,12 @@ def main() -> int:
                 scoped_css_out=ext_scoped_css,
                 max_domains=max_ext_domains,
             )
-            print(f"Merged {label}: +{d_cnt} domain rules, +{c_cnt} cosmetic selectors")
+            print(f"Merged {label}: +{d_cnt} domain rules")
 
         for r in ext_domain_rules:
             try:
                 validate_rule(r, len(rules))
                 rules.append(r)
-            except ValueError:
-                continue
-
-        for i in range(0, len(ext_global_css), MAX_CSS_SELECTORS_PER_RULE):
-            chunk = ext_global_css[i : i + MAX_CSS_SELECTORS_PER_RULE]
-            cand = {
-                "trigger": {"url-filter": ".*"},
-                "action": {"type": "css-display-none", "selector": ", ".join(chunk)},
-            }
-            try:
-                validate_rule(cand, len(rules))
-                rules.append(cand)
-            except ValueError:
-                continue
-
-        for dom, selectors in ext_scoped_css.items():
-            if len(rules) >= MAX_TOTAL_RULES:
-                break
-            cand = {
-                "trigger": {"url-filter": ".*", "if-domain": [f"*{dom}"]},
-                "action": {"type": "css-display-none", "selector": ", ".join(selectors)},
-            }
-            try:
-                validate_rule(cand, len(rules))
-                rules.append(cand)
             except ValueError:
                 continue
 
