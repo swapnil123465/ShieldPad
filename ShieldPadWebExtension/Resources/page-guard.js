@@ -22,9 +22,6 @@
   // Trusted OAuth / checkout / identity popups allowed on explicit user tap.
   const TRUSTED_POPUP_HOST_RE = /(?:^|\.)(?:accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|login\.live\.com|github\.com|gitlab\.com|auth0\.com|okta\.com|paypal\.com|checkout\.stripe\.com|stripe\.com|razorpay\.com|discord\.com)$/i;
 
-  // Strict popunder-network-only signatures (never blocks normal jQuery/WordPress/React button handlers).
-  const POPUNDER_HANDLER_RE = /(?:popunder|popads|popcash|propellerads|monetag|adsterra|exoclick|clickadu|hilltopads|aclib|adcash|BetterJsPop|zfgloaded|blur\(\)\s*;\s*window\.focus)/i;
-
   function notifyBlocked(kind, target, fullUrl) {
     try {
       window.dispatchEvent(
@@ -174,36 +171,12 @@
     } catch (_) {}
   }
 
-  // 2) Block only explicit popunder-network event listeners (never generic UI/jQuery button handlers).
-  const HIJACK_EVENTS = new Set(["click", "mousedown", "mouseup", "touchstart", "touchend", "pointerdown", "pointerup"]);
-  const nativeAddEventListener = EventTarget.prototype.addEventListener;
-  if (typeof nativeAddEventListener === "function") {
-    EventTarget.prototype.addEventListener = function (type, listener, options) {
-      if (
-        state.enabled &&
-        state.blockPopups &&
-        state.strictMode &&
-        typeof type === "string" &&
-        HIJACK_EVENTS.has(type.toLowerCase()) &&
-        (this === window || this === document || this === document.documentElement || this === document.body)
-      ) {
-        const fnText =
-          typeof listener === "function"
-            ? Function.prototype.toString.call(listener)
-            : listener && typeof listener.handleEvent === "function"
-              ? Function.prototype.toString.call(listener.handleEvent)
-              : "";
+  // Note: We intentionally do NOT block EventTarget.prototype.addEventListener so legitimate
+  // site buttons (WordPress/jQuery/React click handlers that share a bundle or trigger alongside
+  // popunders) ALWAYS fire normally, while window.open / synthetic a.click / hidden form.submit
+  // and native WKUIDelegate/WebChromeClient firewalls intercept and block ONLY the popup calls.
 
-        if (fnText && POPUNDER_HANDLER_RE.test(fnText)) {
-          notifyBlocked("click-hijack-listener", type, "");
-          return;
-        }
-      }
-      return nativeAddEventListener.apply(this, arguments);
-    };
-  }
-
-  // 3) Strict zero-trust window.open blocker (reports full URL so Shield Browser can show "Allow Once").
+  // 2) Strict zero-trust window.open blocker (reports full URL so Shield Browser can show "Allow Once").
   const nativeOpen = window.open;
   if (typeof nativeOpen === "function") {
     const guardedOpen = function (url) {
