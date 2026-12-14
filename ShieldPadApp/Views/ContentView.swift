@@ -24,9 +24,10 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
 struct ContentView: View {
     @ObservedObject var viewModel: ShieldViewModel
     @State private var selection: SidebarDestination? = .browser
+    @State private var columnVisibility: NavigationSplitViewVisibility = .detailOnly
 
     var body: some View {
-        NavigationSplitView {
+        NavigationSplitView(columnVisibility: $columnVisibility) {
             List(SidebarDestination.allCases, selection: $selection) { item in
                 NavigationLink(value: item) {
                     Label(item.rawValue, systemImage: item.systemImage)

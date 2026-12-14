@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class ShieldPadTests: XCTestCase {
-    /// Proves that the entire CI-generated AdGuard + EasyList blockerList.json compiles
+    /// Proves that the entire CI-generated AdGuard + Peter Lowe blockerList.json compiles
     /// inside Apple's real WebKit Content Blocker compiler on iPad Simulator with zero errors.
     func testAdGuardBlockerListCompilesInRealWebKit() async throws {
         let hostBundle = Bundle(for: ShieldBrowserController.self)
@@ -35,39 +35,43 @@ final class ShieldPadTests: XCTestCase {
         XCTAssertEqual(compiled.identifier, "ShieldPadSimulatorTestRules")
     }
 
-    /// Simulates hdhub4u-style click-hijack popups (window.open, synthetic <a target="_blank">.click(),
-    /// hidden <form target="_blank">.submit(), and document click-hijack listeners) inside a real
-    /// WKWebView on iPad Simulator and verifies ShieldPad blocks them.
-    func testShieldBrowserBlocksClickHijackPopupsInLiveWKWebView() async throws {
+    /// Simulates a WordPress/streaming page (like hdhub4u) with both real delegated button clicks
+    /// AND click-hijack popups, verifying that real buttons work while all popup attacks are blocked.
+    func testShieldBrowserBlocksPopupsWhileAllowingRealButtons() async throws {
         let controller = ShieldBrowserController()
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
         let html = """
         <!DOCTYPE html>
         <html>
-        <head><title>Streaming Test</title></head>
+        <head><title>Streaming Button & Popup Test</title></head>
         <body>
-          <a id="movieIcon" href="https://hdhub4u.example/movie-1">Watch Movie</a>
+          <button id="downloadQualityBtn" type="button">1080p Download</button>
+          <div id="status">WAITING</div>
           <script>
-            document.addEventListener('click', function() {
-              window.open('https://random-ad-9981.xyz/pop', '_blank');
-            }, true);
+            // Delegated document click handler (just like WordPress/jQuery buttons)
+            document.addEventListener('click', function(e) {
+              if (e.target && e.target.id === 'downloadQualityBtn') {
+                document.getElementById('status').textContent = 'QUALITY_SELECTED';
+              }
+            });
 
-            window.runPopupAttacks = function() {
-              // 1) Direct window.open to rotating ad domain
+            window.runButtonAndPopupTest = function() {
+              document.getElementById('downloadQualityBtn').click();
+
               window.open('https://rotating-popunder-777.xyz/click', '_blank');
 
-              // 2) Synthetic hidden <a target="_blank">.click()
               var a = document.createElement('a');
               a.href = 'https://evil-redirect-123.xyz/offer';
               a.target = '_blank';
               a.click();
 
-              // 3) Hidden <form target="_blank">.submit()
               var f = document.createElement('form');
               f.action = 'https://monetag-pop-456.xyz/go';
               f.target = '_blank';
               f.method = 'GET';
               f.submit();
-              return true;
+
+              return document.getElementById('status').textContent;
             };
           </script>
         </body>
@@ -76,10 +80,9 @@ final class ShieldPadTests: XCTestCase {
 
         controller.webView.loadHTMLString(html, baseURL: URL(string: "https://hdhub4u.example/"))
 
-        // Wait cleanly until the cold Simulator WKWebView finishes executing the page script (up to 15s).
         var isReady = false
         for _ in 0..<60 {
-            if let ready = try? await controller.webView.evaluateJavaScript("typeof window.runPopupAttacks === 'function'") as? Bool,
+            if let ready = try? await controller.webView.evaluateJavaScript("typeof window.runButtonAndPopupTest === 'function'") as? Bool,
                ready {
                 isReady = true
                 break
@@ -88,22 +91,66 @@ final class ShieldPadTests: XCTestCase {
         }
         XCTAssertTrue(isReady, "Timed out waiting for test HTML page to load in WKWebView")
 
-        let result = try await controller.webView.evaluateJavaScript("window.runPopupAttacks();")
-        XCTAssertEqual(result as? Bool, true)
+        let status = try await controller.webView.evaluateJavaScript("window.runButtonAndPopupTest();") as? String
+        XCTAssertEqual(status, "QUALITY_SELECTED", "Legitimate delegated button click must succeed")
 
-        // Allow JS -> WKScriptMessageHandler bridge messages to arrive on main actor
         try await Task.sleep(nanoseconds: 500_000_000)
 
         XCTAssertGreaterThanOrEqual(
             controller.blockedCount,
             3,
-            "Expected ShieldPad to block all 3 popup attack vectors (window.open, synthetic a.click, hidden form.submit)"
+            "Expected ShieldPad to block all 3 popup attack vectors while allowing the real button"
         )
         XCTAssertEqual(
             controller.webView.url?.host,
             "hdhub4u.example",
             "Current page must remain on hdhub4u.example without being hijacked"
         )
+    }
+
+    /// Verifies end-to-end file downloading inside ShieldBrowser via WKDownloadDelegate
+    /// all the way to saving a verified file into Documents/Downloads on Apple iPad Simulator.
+    func testShieldBrowserEndToEndFileDownload() async throws {
+        let controller = ShieldBrowserController()
+        controller.webView.frame = CGRect(x: 0, y: 0, width: 1024, height: 768)
+        let html = """
+        <!DOCTYPE html>
+        <html>
+        <body>
+          <a id="dlBtn" download="shieldpad-test.txt" href="data:application/octet-stream;base64,SGVsbG8gU2hpZWxkUGFkIERvd25sb2FkIQ==">Download</a>
+        </body>
+        </html>
+        """
+
+        controller.webView.loadHTMLString(html, baseURL: URL(string: "https://hubdrive.example/"))
+
+        var ready = false
+        for _ in 0..<60 {
+            if let exists = try? await controller.webView.evaluateJavaScript("Boolean(document.getElementById('dlBtn'))") as? Bool,
+               exists {
+                ready = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        XCTAssertTrue(ready, "Timed out waiting for download page to load")
+
+        _ = try await controller.webView.evaluateJavaScript("document.getElementById('dlBtn').click(); true;")
+
+        var downloadedURL: URL?
+        for _ in 0..<40 {
+            if let fileURL = controller.lastDownloadedFileURL {
+                downloadedURL = fileURL
+                break
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+
+        let fileURL = try XCTUnwrap(downloadedURL, "Expected WKDownloadDelegate to save the downloaded file")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fileURL.path), "Downloaded file must exist on disk")
+        let contents = try String(contentsOf: fileURL, encoding: .utf8)
+        XCTAssertEqual(contents, "Hello ShieldPad Download!")
+        try? FileManager.default.removeItem(at: fileURL)
     }
 
     func testDomainNormalizationAndRuleEngine() {

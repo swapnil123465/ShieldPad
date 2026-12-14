@@ -1,9 +1,11 @@
 import Foundation
 import SwiftUI
+import UIKit
 import WebKit
 
-/// Native WKWebView controller enforcing Apple WebKit Content Rule Lists (35,000+ AdGuard/EasyList rules),
-/// MAIN-world page-guard.js popup interception, and Swift-level WKUIDelegate/WKNavigationDelegate firewalls.
+/// Native WKWebView controller enforcing Apple WebKit Content Rule Lists (AdGuard + Peter Lowe),
+/// MAIN-world page-guard.js popup interception, Swift-level WKUIDelegate/WKNavigationDelegate firewalls,
+/// and full WKDownloadDelegate file downloading into the iPad Files app.
 @MainActor
 final class ShieldBrowserController: NSObject, ObservableObject {
     @Published var urlString: String = ""
@@ -19,10 +21,20 @@ final class ShieldBrowserController: NSObject, ObservableObject {
     @Published var lastBlockedPopupURL: URL?
     @Published var lastBlockedPopupReason: String?
 
+    // Active & completed download state
+    @Published var activeDownloadName: String?
+    @Published var activeDownloadProgress: Double = 0
+    @Published var isDownloading: Bool = false
+    @Published var lastDownloadedFileURL: URL?
+    @Published var downloadErrorMessage: String?
+
     let webView: WKWebView
 
     private var toastDismissTask: Task<Void, Never>?
     private var observations: [NSKeyValueObservation] = []
+    private var downloadProgressObservation: NSKeyValueObservation?
+    private var currentDownload: WKDownload?
+    private var currentDownloadDestination: URL?
     private var allowedOnceHost: String?
 
     private static let adPopupHostKeywords: [String] = [
@@ -68,7 +80,6 @@ final class ShieldBrowserController: NSObject, ObservableObject {
     }
 
     private func installUserScripts(into ucc: WKUserContentController) {
-        // 1) Inject our MAIN-world page-guard.js at documentStart across all frames.
         if let url = Bundle.main.url(forResource: "page-guard", withExtension: "js"),
            let source = try? String(contentsOf: url, encoding: .utf8) {
             let guardScript = WKUserScript(
@@ -79,7 +90,6 @@ final class ShieldBrowserController: NSObject, ObservableObject {
             ucc.addUserScript(guardScript)
         }
 
-        // 2) Bridge blocked-popup events (including target URL for "Allow Once") + strip ONLY truly empty transparent tap-traps.
         let bridgeSource = """
         (() => {
           window.addEventListener('shieldpad:blocked', (e) => {
@@ -109,7 +119,6 @@ final class ShieldBrowserController: NSObject, ObservableObject {
               const op = parseFloat(s.opacity || '1');
               const transparentBg = s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent';
               const textLen = (el.textContent || '').trim().length;
-              // Never remove containers that hold real site buttons, links, inputs, images, or video players.
               const hasRealContent = Boolean(el.querySelector('a, button, input, textarea, select, form, video, img'));
               if (!hasRealContent && (op <= 0.05 || (transparentBg && textLen < 10))) {
                 el.remove();
@@ -146,14 +155,13 @@ final class ShieldBrowserController: NSObject, ObservableObject {
 
         do {
             let ruleList = try await compileContentRuleList(
-                identifier: "ShieldPadAdGuardRules",
+                identifier: "ShieldPadAdGuardRulesV2_\(rules.count)",
                 json: jsonString
             )
             webView.configuration.userContentController.removeAllContentRuleLists()
             webView.configuration.userContentController.add(ruleList)
             isRulesReady = true
         } catch {
-            // Fallback to core RuleEngine rules if the huge list fails for any reason
             if let fallbackData = try? JSONEncoder().encode(RuleEngine.compileCoreFallbackRules(for: settings)),
                let fallbackJSON = String(data: fallbackData, encoding: .utf8),
                let fallbackList = try? await compileContentRuleList(identifier: "ShieldPadCoreFallback", json: fallbackJSON) {
@@ -236,6 +244,13 @@ final class ShieldBrowserController: NSObject, ObservableObject {
         }
     }
 
+    func goHome() {
+        webView.stopLoading()
+        urlString = ""
+        currentTitle = "Shield Browser"
+        dismissToast()
+    }
+
     func allowLastBlockedPopupOnce() {
         guard let url = lastBlockedPopupURL else { return }
         allowedOnceHost = url.host?.lowercased()
@@ -250,11 +265,19 @@ final class ShieldBrowserController: NSObject, ObservableObject {
         lastBlockedPopupReason = nil
     }
 
-    func goHome() {
-        webView.stopLoading()
-        urlString = ""
-        currentTitle = "Shield Browser"
-        dismissToast()
+    func dismissDownloadBanner() {
+        lastDownloadedFileURL = nil
+        downloadErrorMessage = nil
+    }
+
+    func cancelActiveDownload() {
+        currentDownload?.cancel { _ in }
+        downloadProgressObservation?.invalidate()
+        downloadProgressObservation = nil
+        currentDownload = nil
+        isDownloading = false
+        activeDownloadName = nil
+        activeDownloadProgress = 0
     }
 
     func toggleStrictMode() {
@@ -263,20 +286,47 @@ final class ShieldBrowserController: NSObject, ObservableObject {
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
-    private func recordBlockedPopup(url: URL?, reason: String) {
+    private func recordBlockedPopup(url: URL?, reason: String, showToast: Bool = true) {
         blockedCount += 1
-        if let url {
-            lastBlockedPopupURL = url
-            lastBlockedPopupReason = url.host ?? reason
-            toastDismissTask?.cancel()
-            toastDismissTask = Task {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                if !Task.isCancelled {
-                    self.lastBlockedPopupURL = nil
-                    self.lastBlockedPopupReason = nil
-                }
+        guard showToast, let url else { return }
+        lastBlockedPopupURL = url
+        lastBlockedPopupReason = url.host ?? reason
+        toastDismissTask?.cancel()
+        toastDismissTask = Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if !Task.isCancelled {
+                self.lastBlockedPopupURL = nil
+                self.lastBlockedPopupReason = nil
             }
         }
+    }
+
+    static func downloadsDirectoryURL() -> URL {
+        let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = docs.appendingPathComponent("Downloads", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    static func uniqueDestinationURL(for suggestedFilename: String) -> URL {
+        let dir = downloadsDirectoryURL()
+        let safeName = suggestedFilename
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: ":", with: "_")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseName = safeName.isEmpty ? "download-\(Int(Date().timeIntervalSince1970))" : safeName
+
+        var candidate = dir.appendingPathComponent(baseName)
+        let stem = candidate.deletingPathExtension().lastPathComponent
+        let ext = candidate.pathExtension
+        var counter = 1
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            let nextName = ext.isEmpty ? "\(stem)-\(counter)" : "\(stem)-\(counter).\(ext)"
+            candidate = dir.appendingPathComponent(nextName)
+            counter += 1
+        }
+        return candidate
     }
 
     static func rootDomain(of host: String) -> String {
@@ -295,10 +345,27 @@ final class ShieldBrowserController: NSObject, ObservableObject {
         let lower = host.lowercased()
         return adPopupHostKeywords.contains { lower == $0 || lower.hasSuffix(".\($0)") || lower.contains($0) }
     }
+
+    private func attachDownload(_ download: WKDownload) {
+        download.delegate = self
+        currentDownload = download
+        isDownloading = true
+        downloadErrorMessage = nil
+        lastDownloadedFileURL = nil
+        activeDownloadProgress = 0
+        downloadProgressObservation?.invalidate()
+        downloadProgressObservation = download.progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
+            Task { @MainActor in
+                self?.activeDownloadProgress = progress.fractionCompleted
+            }
+        }
+    }
 }
 
 extension ShieldBrowserController: WKUIDelegate {
-    /// Physically intercepts EVERY window.open() and target="_blank" popup attempt in native Swift!
+    /// Intercepts EVERY window.open() and target="_blank" attempt in native Swift:
+    /// - Real user-tapped non-ad buttons (.linkActivated) open smoothly in the current tab so buttons always work.
+    /// - Known ad domains and script-triggered cross-origin popups (.other) are blocked cleanly.
     func webView(
         _ webView: WKWebView,
         createWebViewWith configuration: WKWebViewConfiguration,
@@ -306,44 +373,68 @@ extension ShieldBrowserController: WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         guard let targetURL = navigationAction.request.url else {
-            recordBlockedPopup(url: nil, reason: "blank popup")
+            recordBlockedPopup(url: nil, reason: "blank popup", showToast: false)
+            return nil
+        }
+
+        let scheme = (targetURL.scheme ?? "").lowercased()
+        if scheme == "blob" || scheme == "data" {
+            webView.load(navigationAction.request)
+            return nil
+        }
+
+        if scheme != "http" && scheme != "https" {
+            recordBlockedPopup(url: nil, reason: "script popup", showToast: false)
             return nil
         }
 
         let targetHost = (targetURL.host ?? "").lowercased()
         let currentHost = (webView.url?.host ?? "").lowercased()
 
-        // Always block known ad/popunder hosts and about:blank popups.
-        if targetURL.scheme != "http" && targetURL.scheme != "https" {
-            recordBlockedPopup(url: nil, reason: "script popup")
-            return nil
-        }
-
+        // Always block known ad/popunder hosts silently (never clutter toast with spam).
         if Self.isKnownAdHost(targetHost) {
-            recordBlockedPopup(url: targetURL, reason: targetHost)
+            recordBlockedPopup(url: targetURL, reason: targetHost, showToast: false)
             return nil
         }
 
         let sameSite = !currentHost.isEmpty && Self.rootDomain(of: currentHost) == Self.rootDomain(of: targetHost)
         if sameSite {
-            // Smoothly open same-site target="_blank" movie/article links in the current view.
             webView.load(navigationAction.request)
             return nil
         }
 
-        // In Strict Mode (default ON): block ALL cross-origin popup tabs and offer 1-tap "Allow Once".
+        // If the user physically tapped a visible non-ad button/link (<a target="_blank">),
+        // load it directly in this view so legitimate download/mirror buttons always respond on first tap!
+        if navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted {
+            webView.load(navigationAction.request)
+            return nil
+        }
+
+        // Script-triggered cross-origin popup (.other): block in Strict Mode and offer 1-tap "Allow Once".
         if strictPopupMode {
             if allowedOnceHost == targetHost {
                 allowedOnceHost = nil
                 webView.load(navigationAction.request)
                 return nil
             }
-            recordBlockedPopup(url: targetURL, reason: targetHost)
+            recordBlockedPopup(url: targetURL, reason: targetHost, showToast: true)
             return nil
         }
 
         webView.load(navigationAction.request)
         return nil
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        runJavaScriptConfirmPanelWithMessage message: String,
+        initiatedByFrame frame: WKFrameInfo,
+        completionHandler: @escaping (Bool) -> Void
+    ) {
+        // Avoid silently breaking legitimate download confirmation prompts;
+        // block only obvious scam/ad host dialogs.
+        let host = frame.request.url?.host ?? ""
+        completionHandler(!Self.isKnownAdHost(host))
     }
 }
 
@@ -353,6 +444,11 @@ extension ShieldBrowserController: WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        if navigationAction.shouldPerformDownload {
+            decisionHandler(.download)
+            return
+        }
+
         guard let url = navigationAction.request.url else {
             decisionHandler(.allow)
             return
@@ -368,15 +464,74 @@ extension ShieldBrowserController: WKNavigationDelegate {
                 return
             }
 
-            // Block top-level redirects to known ad/popunder networks (while keeping normal links & download buttons working).
             if Self.isKnownAdHost(host) {
-                recordBlockedPopup(url: url, reason: host)
+                recordBlockedPopup(url: url, reason: host, showToast: false)
                 decisionHandler(.cancel)
                 return
             }
         }
 
         decisionHandler(.allow)
+    }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationResponse: WKNavigationResponse,
+        decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
+    ) {
+        if let httpResponse = navigationResponse.response as? HTTPURLResponse {
+            let disposition = (httpResponse.value(forHTTPHeaderField: "Content-Disposition") ?? "").lowercased()
+            if disposition.contains("attachment") {
+                decisionHandler(.download)
+                return
+            }
+        }
+
+        if !navigationResponse.canShowMIMEType {
+            decisionHandler(.download)
+            return
+        }
+
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        attachDownload(download)
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        attachDownload(download)
+    }
+}
+
+extension ShieldBrowserController: WKDownloadDelegate {
+    func download(
+        _ download: WKDownload,
+        decideDestinationUsing response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
+        let destination = Self.uniqueDestinationURL(for: suggestedFilename)
+        currentDownloadDestination = destination
+        activeDownloadName = destination.lastPathComponent
+        completionHandler(destination)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        downloadProgressObservation?.invalidate()
+        downloadProgressObservation = nil
+        currentDownload = nil
+        isDownloading = false
+        activeDownloadProgress = 1.0
+        lastDownloadedFileURL = currentDownloadDestination
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadProgressObservation?.invalidate()
+        downloadProgressObservation = nil
+        currentDownload = nil
+        isDownloading = false
+        downloadErrorMessage = error.localizedDescription
     }
 }
 
@@ -393,20 +548,19 @@ extension ShieldBrowserController: WKScriptMessageHandler {
            let parsed = URL(string: urlStr),
            let host = parsed.host,
            !Self.isKnownAdHost(host) {
-            recordBlockedPopup(url: parsed, reason: host)
+            recordBlockedPopup(url: parsed, reason: host, showToast: true)
         } else {
             blockedCount += 1
         }
     }
 }
 
-/// Prevents retain cycle between WKUserContentController and ShieldBrowserController.
 private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
     weak var delegate: WKScriptMessageHandler?
     init(delegate: WKScriptMessageHandler) {
         self.delegate = delegate
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        delegate?.userContentController(userContentController, didReceive: message)
+        delegate?.userContentController(userContentController, didReceive message)
     }
 }

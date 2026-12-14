@@ -270,7 +270,13 @@
   if (typeof nativeAnchorClick === "function") {
     HTMLAnchorElement.prototype.click = function () {
       if (state.enabled && state.blockPopups) {
-        const href = this.getAttribute("href") || this.href || "";
+        const href = (this.getAttribute("href") || this.href || "").trim();
+
+        // Always allow genuine file downloads (<a download="...">, blob:, data:).
+        if (this.hasAttribute("download") || href.startsWith("blob:") || href.startsWith("data:")) {
+          return nativeAnchorClick.apply(this, arguments);
+        }
+
         const parsed = parseURL(href);
         const fullHref = parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.href : "";
         const targetHost = parsed ? parsed.hostname : "";

@@ -23,15 +23,27 @@ struct ShieldBrowserView: View {
                     ShieldWebViewRepresentable(webView: controller.webView)
                 }
 
-                if let blockedHost = controller.lastBlockedPopupReason {
-                    blockedPopupToast(host: blockedHost)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack(spacing: 10) {
+                    if controller.isDownloading, let filename = controller.activeDownloadName {
+                        activeDownloadBanner(filename: filename, progress: controller.activeDownloadProgress)
+                    } else if let downloadedURL = controller.lastDownloadedFileURL {
+                        completedDownloadBanner(fileURL: downloadedURL)
+                    } else if let err = controller.downloadErrorMessage {
+                        downloadErrorBanner(message: err)
+                    }
+
+                    if let blockedHost = controller.lastBlockedPopupReason {
+                        blockedPopupToast(host: blockedHost)
+                    }
                 }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.2), value: controller.lastBlockedPopupReason)
+        .animation(.easeInOut(duration: 0.2), value: controller.isDownloading)
+        .animation(.easeInOut(duration: 0.2), value: controller.lastDownloadedFileURL)
         .onChange(of: controller.urlString) { newValue in
             if !isAddressFocused {
                 addressInput = newValue
@@ -236,6 +248,98 @@ struct ShieldBrowserView: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    private func activeDownloadBanner(filename: String, progress: Double) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(.blue)
+                Text("Downloading \(filename)")
+                    .font(.caption.bold())
+                    .lineLimit(1)
+                Spacer()
+                Text("\(Int(progress * 100))%")
+                    .font(.caption.monospacedDigit().bold())
+                    .foregroundStyle(.secondary)
+                Button("Cancel") {
+                    controller.cancelActiveDownload()
+                }
+                .font(.caption.bold())
+                .foregroundStyle(.red)
+            }
+            ProgressView(value: max(0.02, progress))
+                .progressViewStyle(.linear)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .frame(maxWidth: 560)
+    }
+
+    private func completedDownloadBanner(fileURL: URL) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Saved to Files → ShieldPad → Downloads")
+                    .font(.caption.bold())
+                Text(fileURL.lastPathComponent)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            ShareLink(item: fileURL) {
+                Label("Share", systemImage: "square.and.arrow.up")
+                    .font(.caption.bold())
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+
+            Button {
+                controller.dismissDownloadBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .frame(maxWidth: 560)
+    }
+
+    private func downloadErrorBanner(message: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.red)
+            Text("Download failed: \(message)")
+                .font(.caption)
+                .lineLimit(2)
+            Spacer()
+            Button {
+                controller.dismissDownloadBanner()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.bold())
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(.ultraThinMaterial)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
+        .frame(maxWidth: 560)
     }
 
     private func blockedPopupToast(host: String) -> some View {
