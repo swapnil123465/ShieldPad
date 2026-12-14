@@ -271,7 +271,7 @@ final class ShieldBrowserController: NSObject, ObservableObject {
     }
 
     func cancelActiveDownload() {
-        currentDownload?.cancel { _ in }
+        currentDownload?.cancel(nil)
         downloadProgressObservation?.invalidate()
         downloadProgressObservation = nil
         currentDownload = nil
@@ -442,15 +442,16 @@ extension ShieldBrowserController: WKNavigationDelegate {
     func webView(
         _ webView: WKWebView,
         decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
         if navigationAction.shouldPerformDownload {
-            decisionHandler(.download)
+            decisionHandler(.download, preferences)
             return
         }
 
         guard let url = navigationAction.request.url else {
-            decisionHandler(.allow)
+            decisionHandler(.allow, preferences)
             return
         }
 
@@ -460,18 +461,18 @@ extension ShieldBrowserController: WKNavigationDelegate {
         if isMainFrame && !host.isEmpty {
             if allowedOnceHost == host {
                 allowedOnceHost = nil
-                decisionHandler(.allow)
+                decisionHandler(.allow, preferences)
                 return
             }
 
             if Self.isKnownAdHost(host) {
                 recordBlockedPopup(url: url, reason: host, showToast: false)
-                decisionHandler(.cancel)
+                decisionHandler(.cancel, preferences)
                 return
             }
         }
 
-        decisionHandler(.allow)
+        decisionHandler(.allow, preferences)
     }
 
     func webView(

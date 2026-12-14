@@ -26,6 +26,7 @@ jobs:
 
       - name: Build ShieldPad (iPadOS / iOS Release, unsigned)
         run: |
+          set -o pipefail
           xcodebuild \
             -project ShieldPad.xcodeproj \
             -scheme ShieldPad \
@@ -35,7 +36,11 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
-            build
+            build 2>&1 | tee build.log || {
+              echo "=== XCODEBUILD ERRORS ==="
+              grep -nE "error:|fatal error:" build.log | tail -n 40
+              exit 65
+            }
 
       - name: Verify embedded Safari extensions & browser resources
         run: |

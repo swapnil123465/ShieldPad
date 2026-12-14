@@ -260,7 +260,9 @@ struct ShieldBrowserView: View {
                     .lineLimit(1)
                 Spacer()
                 Text("\(Int(progress * 100))%")
-                    .font(.caption.monospacedDigit().bold())
+                    .font(.caption)
+                    .monospacedDigit()
+                    .bold()
                     .foregroundStyle(.secondary)
                 Button("Cancel") {
                     controller.cancelActiveDownload()
