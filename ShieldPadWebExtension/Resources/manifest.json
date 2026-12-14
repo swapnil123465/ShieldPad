@@ -1,19 +1,19 @@
 {
   "manifest_version": 3,
   "name": "ShieldPad Popup Shield",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Blocks JavaScript popups, popunders, clickjacking overlays, and stubborn ads in Safari on iPad and iPhone.",
   "icons": {
-    "48": "icon.svg",
-    "96": "icon.svg",
-    "128": "icon.svg"
+    "48": "icon-48.png",
+    "96": "icon-96.png",
+    "128": "icon-128.png"
   },
   "action": {
     "default_popup": "popup.html",
     "default_title": "ShieldPad Popup Shield",
     "default_icon": {
-      "48": "icon.svg",
-      "96": "icon.svg"
+      "48": "icon-48.png",
+      "96": "icon-96.png"
     }
   },
   "permissions": [

@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 enum SidebarDestination: String, CaseIterable, Identifiable {
+    case browser = "Shield Browser"
     case dashboard = "Protection"
     case customBlocklist = "Blocked Domains"
     case allowlist = "Allowed Sites"
@@ -11,6 +12,7 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
 
     var systemImage: String {
         switch self {
+        case .browser: return "globe"
         case .dashboard: return "shield.checkered"
         case .customBlocklist: return "hand.raised.fill"
         case .allowlist: return "checkmark.circle.fill"
@@ -21,7 +23,7 @@ enum SidebarDestination: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @ObservedObject var viewModel: ShieldViewModel
-    @State private var selection: SidebarDestination? = .dashboard
+    @State private var selection: SidebarDestination? = .browser
 
     var body: some View {
         NavigationSplitView {
@@ -32,7 +34,9 @@ struct ContentView: View {
             }
             .navigationTitle("ShieldPad")
         } detail: {
-            switch selection ?? .dashboard {
+            switch selection ?? .browser {
+            case .browser:
+                ShieldBrowserView()
             case .dashboard:
                 DashboardView(viewModel: viewModel, onOpenSetup: { selection = .setup })
             case .customBlocklist:

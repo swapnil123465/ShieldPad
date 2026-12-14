@@ -461,6 +461,38 @@ enum RuleEngine {
         return rules
     }
 
+    static func compileCoreFallbackRules(for settings: ProtectionSettings) -> [ContentBlockerRule] {
+        var rules: [ContentBlockerRule] = []
+        if settings.blockAds {
+            for domain in adNetworkDomains {
+                rules.append(.init(trigger: .init(urlFilter: domainRegex(domain)), action: .init(type: "block")))
+            }
+            for pattern in genericAdURLPatterns {
+                rules.append(.init(trigger: .init(urlFilter: pattern, loadType: ["third-party"]), action: .init(type: "block")))
+            }
+        }
+        if settings.blockPopupsAndRedirects {
+            for domain in popupAndMalvertisingDomains {
+                rules.append(.init(trigger: .init(urlFilter: domainRegex(domain)), action: .init(type: "block")))
+            }
+        }
+        if settings.blockTrackers {
+            for domain in trackerDomains {
+                rules.append(.init(trigger: .init(urlFilter: domainRegex(domain), loadType: ["third-party"]), action: .init(type: "block")))
+            }
+        }
+        if settings.blockCosmeticOverlays {
+            rules.append(.init(trigger: .init(urlFilter: ".*"), action: .init(type: "css-display-none", selector: cosmeticAdSelectors.joined(separator: ", "))))
+        }
+        if settings.blockAnnoyancesAndCookieNags {
+            rules.append(.init(trigger: .init(urlFilter: ".*"), action: .init(type: "css-display-none", selector: annoyanceSelectors.joined(separator: ", "))))
+        }
+        if rules.isEmpty {
+            rules.append(.init(trigger: .init(urlFilter: "^https?://shieldpad-placeholder\\.invalid/"), action: .init(type: "block")))
+        }
+        return rules
+    }
+
     static func compileJSONData(for settings: ProtectionSettings) throws -> Data {
         let rules = compileRules(for: settings)
         let encoder = JSONEncoder()

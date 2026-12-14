@@ -10,8 +10,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "2.0.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "2.1.0"
+    CURRENT_PROJECT_VERSION: "3"
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     IPHONEOS_DEPLOYMENT_TARGET: "16.0"
@@ -31,6 +31,8 @@ targets:
       - path: Shared
       - path: ShieldPadBlocker/Resources/blockerList.json
         buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/page-guard.js
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shieldpad.app
@@ -48,6 +50,7 @@ targets:
       - target: ShieldPadWebExtension
         embed: true
       - sdk: SafariServices.framework
+      - sdk: WebKit.framework
 
   ShieldPadBlocker:
     type: app-extension
@@ -96,6 +99,12 @@ targets:
         buildPhase: resources
       - path: ShieldPadWebExtension/Resources/icon.svg
         buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/icon-48.png
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/icon-96.png
+        buildPhase: resources
+      - path: ShieldPadWebExtension/Resources/icon-128.png
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shieldpad.app.WebExtension
@@ -110,6 +119,20 @@ targets:
     dependencies:
       - sdk: SafariServices.framework
 
+  ShieldPadTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: ShieldPadTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shieldpad.app.Tests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+    dependencies:
+      - target: ShieldPad
+
 schemes:
   ShieldPad:
     build:
@@ -117,7 +140,12 @@ schemes:
         ShieldPad: all
         ShieldPadBlocker: all
         ShieldPadWebExtension: all
+        ShieldPadTests: [test]
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - ShieldPadTests
     archive:
       config: Release
