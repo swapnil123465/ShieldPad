@@ -4,6 +4,7 @@ import WebKit
 struct ShieldBrowserView: View {
     @StateObject private var controller = ShieldBrowserController()
     @State private var addressInput: String = ""
+    @State private var showActivityLog: Bool = false
     @FocusState private var isAddressFocused: Bool
 
     var body: some View {
@@ -51,6 +52,9 @@ struct ShieldBrowserView: View {
         }
         .navigationTitle("Shield Browser")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showActivityLog) {
+            activityLogSheet
+        }
     }
 
     private var toolbar: some View {
@@ -136,27 +140,119 @@ struct ShieldBrowserView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Button {
-                controller.toggleStrictMode()
+                controller.cycleShieldMode()
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "hand.raised.fill")
+                    Image(systemName: shieldModeIcon)
                         .font(.caption)
-                    Text(controller.strictPopupMode ? "Strict · \(controller.blockedCount)" : "Relaxed · \(controller.blockedCount)")
+                    Text("\(controller.shieldMode.rawValue) · \(controller.blockedCount)")
                         .font(.caption.bold())
                 }
                 .padding(.horizontal, 11)
                 .padding(.vertical, 8)
-                .background(controller.strictPopupMode ? Color.blue.opacity(0.16) : Color.secondary.opacity(0.16))
-                .foregroundStyle(controller.strictPopupMode ? .blue : .secondary)
+                .background(shieldModeTint.opacity(0.16))
+                .foregroundStyle(shieldModeTint)
                 .clipShape(Capsule())
             }
             .buttonStyle(.plain)
-            .help("Toggle Strict Popup Shield")
+            .help("Cycle Shield Mode: Strict → Relaxed → Off")
+
+            Button {
+                showActivityLog = true
+            } label: {
+                Image(systemName: "list.bullet.rectangle")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 34, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("View Activity & Blocked Log")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(Color(uiColor: .systemBackground))
         .overlay(Divider(), alignment: .bottom)
+    }
+
+    private var shieldModeTint: Color {
+        switch controller.shieldMode {
+        case .strict: return .blue
+        case .relaxed: return .orange
+        case .off: return .secondary
+        }
+    }
+
+    private var shieldModeIcon: String {
+        switch controller.shieldMode {
+        case .strict: return "hand.raised.fill"
+        case .relaxed: return "shield.lefthalf.filled"
+        case .off: return "shield.slash"
+        }
+    }
+
+    private var activityLogSheet: some View {
+        NavigationStack {
+            List {
+                Section {
+                    HStack {
+                        Text("Current Shield Mode")
+                        Spacer()
+                        Button(controller.shieldMode.rawValue) {
+                            controller.cycleShieldMode()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(shieldModeTint)
+                        .controlSize(.small)
+                    }
+                    Text("Tip: If a countdown or verify page gets stuck, tap the mode button to switch to Relaxed or Off, finish the step, then tap back to Strict.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                Section("Recent Events (\(controller.activityLog.count))") {
+                    if controller.activityLog.isEmpty {
+                        Text("No events recorded yet.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(controller.activityLog) { entry in
+                            HStack(alignment: .center, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(entry.kind)
+                                        .font(.caption2.bold())
+                                        .foregroundStyle(entry.kind == "BLOCKED" ? .orange : .blue)
+                                    Text(entry.detail)
+                                        .font(.caption)
+                                        .lineLimit(2)
+                                }
+                                Spacer()
+                                if let url = entry.url {
+                                    Button("Open") {
+                                        showActivityLog = false
+                                        controller.openLoggedURL(url)
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.mini)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Shield Activity Log")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Clear") {
+                        controller.clearActivityLog()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") {
+                        showActivityLog = false
+                    }
+                }
+            }
+        }
     }
 
     private var browserHomeView: some View {

@@ -3,6 +3,28 @@ import SwiftUI
 import UIKit
 import WebKit
 
+enum ShieldMode: String {
+    case strict = "Strict"
+    case relaxed = "Relaxed"
+    case off = "Off"
+
+    var next: ShieldMode {
+        switch self {
+        case .strict: return .relaxed
+        case .relaxed: return .off
+        case .off: return .strict
+        }
+    }
+}
+
+struct ShieldLogEntry: Identifiable, Equatable {
+    let id = UUID()
+    let timestamp: Date
+    let kind: String
+    let detail: String
+    let url: URL?
+}
+
 /// Native WKWebView controller enforcing Apple WebKit Content Rule Lists (AdGuard + Peter Lowe),
 /// MAIN-world page-guard.js popup interception, Swift-level WKUIDelegate/WKNavigationDelegate firewalls,
 /// and full WKDownloadDelegate file downloading into the iPad Files app.
@@ -14,12 +36,17 @@ final class ShieldBrowserController: NSObject, ObservableObject {
     @Published var estimatedProgress: Double = 0
     @Published var canGoBack: Bool = false
     @Published var canGoForward: Bool = false
-    @Published var strictPopupMode: Bool = true
+    @Published var shieldMode: ShieldMode = .strict
     @Published var blockedCount: Int = 0
     @Published var rulesCompiledCount: Int = 0
     @Published var isRulesReady: Bool = false
     @Published var lastBlockedPopupURL: URL?
     @Published var lastBlockedPopupReason: String?
+    @Published var activityLog: [ShieldLogEntry] = []
+
+    var strictPopupMode: Bool {
+        shieldMode == .strict
+    }
 
     // Active & completed download state
     @Published var activeDownloadName: String?
@@ -35,6 +62,7 @@ final class ShieldBrowserController: NSObject, ObservableObject {
     private var downloadProgressObservation: NSKeyValueObservation?
     private var currentDownload: WKDownload?
     private var currentDownloadDestination: URL?
+    private var cachedRuleList: WKContentRuleList?
     private var allowedOnceHost: String?
 
     private static let adPopupHostKeywords: [String] = [
@@ -97,6 +125,16 @@ final class ShieldBrowserController: NSObject, ObservableObject {
 
         let bridgeSource = """
         (() => {
+          window.__shieldPadBridgeActive = true;
+          window.addEventListener('shieldpad:config', (e) => {
+            if (!e || !e.detail) return;
+            window.__shieldPadBridgeActive = e.detail.enabled !== false;
+            const styleEl = document.getElementById('shieldpad-cosmetic-css');
+            if (!window.__shieldPadBridgeActive && styleEl) {
+              styleEl.remove();
+            }
+          });
+
           window.addEventListener('shieldpad:blocked', (e) => {
             try {
               window.webkit.messageHandlers.shieldPadBridge.postMessage({
@@ -109,6 +147,7 @@ final class ShieldBrowserController: NSObject, ObservableObject {
           });
 
           const injectCosmeticCSS = () => {
+            if (!window.__shieldPadBridgeActive) return;
             if (document.getElementById('shieldpad-cosmetic-css')) return;
             const style = document.createElement('style');
             style.id = 'shieldpad-cosmetic-css';
@@ -131,6 +170,7 @@ final class ShieldBrowserController: NSObject, ObservableObject {
           };
 
           const stripOverlays = () => {
+            if (!window.__shieldPadBridgeActive) return;
             injectCosmeticCSS();
             if (!document.body) return;
 
@@ -212,17 +252,39 @@ final class ShieldBrowserController: NSObject, ObservableObject {
                 identifier: "ShieldPadAdGuardRulesV2_\(rules.count)",
                 json: jsonString
             )
-            webView.configuration.userContentController.removeAllContentRuleLists()
-            webView.configuration.userContentController.add(ruleList)
+            cachedRuleList = ruleList
+            applyContentRuleListForCurrentMode()
             isRulesReady = true
         } catch {
             if let fallbackData = try? JSONEncoder().encode(RuleEngine.compileCoreFallbackRules(for: settings)),
                let fallbackJSON = String(data: fallbackData, encoding: .utf8),
                let fallbackList = try? await compileContentRuleList(identifier: "ShieldPadCoreFallback", json: fallbackJSON) {
-                webView.configuration.userContentController.removeAllContentRuleLists()
-                webView.configuration.userContentController.add(fallbackList)
+                cachedRuleList = fallbackList
+                applyContentRuleListForCurrentMode()
                 isRulesReady = true
             }
+        }
+    }
+
+    private func applyContentRuleListForCurrentMode() {
+        let ucc = webView.configuration.userContentController
+        ucc.removeAllContentRuleLists()
+        if shieldMode != .off, let cachedRuleList {
+            ucc.add(cachedRuleList)
+        }
+    }
+
+    private func pushModeConfigToPage() {
+        let enabled = shieldMode != .off ? "true" : "false"
+        let strict = shieldMode == .strict ? "true" : "false"
+        let js = "window.dispatchEvent(new CustomEvent('shieldpad:config', { detail: { enabled: \(enabled), blockPopups: \(enabled), strictMode: \(strict) } }));"
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    private func appendLog(kind: String, detail: String, url: URL? = nil) {
+        activityLog.insert(ShieldLogEntry(timestamp: Date(), kind: kind, detail: detail, url: url), at: 0)
+        if activityLog.count > 60 {
+            activityLog.removeLast(activityLog.count - 60)
         }
     }
 
@@ -334,14 +396,35 @@ final class ShieldBrowserController: NSObject, ObservableObject {
         activeDownloadProgress = 0
     }
 
+    func cycleShieldMode() {
+        let previous = shieldMode
+        shieldMode = shieldMode.next
+        applyContentRuleListForCurrentMode()
+        pushModeConfigToPage()
+        appendLog(kind: "MODE", detail: "Switched to \(shieldMode.rawValue)")
+
+        // Reload cleanly when toggling Off <-> On so blocked/unblocked scripts apply immediately.
+        if (previous == .off || shieldMode == .off) && !urlString.isEmpty {
+            webView.reload()
+        }
+    }
+
     func toggleStrictMode() {
-        strictPopupMode.toggle()
-        let js = "window.dispatchEvent(new CustomEvent('shieldpad:config', { detail: { enabled: true, blockPopups: true, strictMode: \(strictPopupMode ? "true" : "false") } }));"
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        cycleShieldMode()
+    }
+
+    func openLoggedURL(_ url: URL) {
+        allowedOnceHost = url.host?.lowercased()
+        webView.load(URLRequest(url: url))
+    }
+
+    func clearActivityLog() {
+        activityLog.removeAll()
     }
 
     private func recordBlockedPopup(url: URL?, reason: String, showToast: Bool = true) {
         blockedCount += 1
+        appendLog(kind: "BLOCKED", detail: reason, url: url)
         guard showToast, let url else { return }
         lastBlockedPopupURL = url
         lastBlockedPopupReason = url.host ?? reason
@@ -445,6 +528,12 @@ extension ShieldBrowserController: WKUIDelegate {
         let targetHost = (targetURL.host ?? "").lowercased()
         let currentHost = (webView.url?.host ?? "").lowercased()
 
+        // When Shield is temporarily Off, let everything open cleanly in this view.
+        if shieldMode == .off {
+            webView.load(navigationAction.request)
+            return nil
+        }
+
         // Always block known ad/popunder hosts silently (never clutter toast with spam).
         if Self.isKnownAdHost(targetHost) {
             recordBlockedPopup(url: targetURL, reason: targetHost, showToast: false)
@@ -513,6 +602,13 @@ extension ShieldBrowserController: WKNavigationDelegate {
         let host = (url.host ?? "").lowercased()
 
         if isMainFrame && !host.isEmpty {
+            appendLog(kind: "NAV", detail: "\(host) (\(navigationAction.navigationType.rawValue))", url: url)
+
+            if shieldMode == .off {
+                decisionHandler(.allow, preferences)
+                return
+            }
+
             if allowedOnceHost == host {
                 allowedOnceHost = nil
                 decisionHandler(.allow, preferences)
@@ -527,6 +623,14 @@ extension ShieldBrowserController: WKNavigationDelegate {
         }
 
         decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        pushModeConfigToPage()
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        pushModeConfigToPage()
     }
 
     func webView(

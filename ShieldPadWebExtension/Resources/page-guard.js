@@ -258,7 +258,7 @@
       const urlStr = url == null ? "" : String(url).trim();
       const parsed = parseURL(urlStr);
       const fullHref = parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.href : "";
-      const hasRecentGesture = now - state.lastUserGestureAt <= 750;
+      const hasRecentGesture = now - state.lastUserGestureAt <= 2500;
       const pageHost = window.location.hostname;
       const targetHost = parsed ? parsed.hostname : "";
       const sameSite = isSameSite(targetHost, pageHost);
@@ -267,6 +267,12 @@
       if (isLikelyAdOrPopupURL(urlStr)) {
         notifyBlocked("popup-ad-url", targetHost || urlStr || "about:blank", "");
         return createDummyWindow();
+      }
+
+      // In Relaxed mode, allow non-ad window.open calls (such as delayed verify/download buttons).
+      if (!state.strictMode) {
+        state.lastAllowedPopupAt = now;
+        return nativeOpen.apply(this, arguments);
       }
 
       if (!hasRecentGesture) {
@@ -334,7 +340,11 @@
           return;
         }
 
-        if (state.strictMode && !sameSite && (isDetached || isInvisible) && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
+        if (!state.strictMode) {
+          return nativeAnchorClick.apply(this, arguments);
+        }
+
+        if (!sameSite && (isDetached || isInvisible) && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
           notifyBlocked("synthetic-cross-origin-link", targetHost || href, fullHref);
           return;
         }
@@ -366,7 +376,7 @@
           return;
         }
 
-        if (target === "_blank" && isDetached && !sameSite && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
+        if (state.strictMode && target === "_blank" && isDetached && !sameSite && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
           notifyBlocked("form-popunder", targetHost || action, fullHref);
           return;
         }
