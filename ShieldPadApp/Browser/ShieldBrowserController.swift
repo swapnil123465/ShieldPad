@@ -562,6 +562,6 @@ private final class WeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
         self.delegate = delegate
     }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        delegate?.userContentController(userContentController, didReceive message)
+        delegate?.userContentController(userContentController, didReceive: message)
     }
 }
