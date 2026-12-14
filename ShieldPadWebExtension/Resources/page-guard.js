@@ -17,19 +17,23 @@
   };
 
   // Curated popup, popunder, redirector, and malvertising domain patterns.
-  const AD_POPUP_DOMAIN_RE = /(?:^|\.)(?:popads\.net|popcash\.net|propellerads\.com|propellerclick\.com|propellerpops\.com|adsterra\.com|highperformanceformat\.com|topcreativeformat\.com|profitabledisplaynetwork\.com|profitablegatecpm\.com|effectivegatecpm\.com|exoclick\.com|exosrv\.com|realsrv\.com|juicyads\.com|trafficjunky\.net|trafficstars\.com|hilltopads\.(?:net|com)|clickadu\.com|admaven\.com|ad-maven\.com|monetag\.com|onclicka\.com|onclickperformance\.com|onclickmax\.com|galaksion\.com|zeropark\.com|pushground\.com|evadav\.com|richpush\.co|bidvertiser\.com|adcash\.com|acscdn\.com|popmyads\.com|popunder\.net|plugrush\.com|clickadilla\.com|twinred\.com|tsyndicate\.com|doubleclick\.net|googlesyndication\.com|taboola\.com|outbrain\.com|mgid\.com|revcontent\.com|adf\.ly|shorte\.st|ouo\.io|bet365\.|1xbet\.|melbet\.|parimatch\.|stake\.com|mostbet\.|dafa|waptap\.|realsrv\.|syndication\.|adtng\.com|pemsrv\.com|magsrv\.com|bidgear\.com|adskeeper\.|clksite\.com|onclkds\.com|deloplen\.com|dolohen\.com|pushame\.com|notifpush\.com|propu\.sh|alwingulla\.com|grookilteepsou\.net|whecloud\.com|thubanoa\.com|inpagepush\.com)$/i;
+  const AD_POPUP_DOMAIN_RE = /(?:^|\.)(?:popads\.net|popcash\.net|propellerads\.com|propellerclick\.com|propellerpops\.com|adsterra\.com|highperformanceformat\.com|topcreativeformat\.com|profitabledisplaynetwork\.com|profitablegatecpm\.com|effectivegatecpm\.com|exoclick\.com|exosrv\.com|realsrv\.com|juicyads\.com|trafficjunky\.net|trafficstars\.com|hilltopads\.(?:net|com)|clickadu\.com|admaven\.com|ad-maven\.com|monetag\.com|onclicka\.com|onclickperformance\.com|onclickmax\.com|galaksion\.com|zeropark\.com|pushground\.com|evadav\.com|richpush\.co|bidvertiser\.com|adcash\.com|acscdn\.com|popmyads\.com|popunder\.net|plugrush\.com|clickadilla\.com|twinred\.com|tsyndicate\.com|doubleclick\.net|googlesyndication\.com|taboola\.com|outbrain\.com|mgid\.com|revcontent\.com|adf\.ly|shorte\.st|ouo\.io|bet365\.|1xbet\.|melbet\.|parimatch\.|stake\.com|mostbet\.|waptap\.|adtng\.com|pemsrv\.com|magsrv\.com|bidgear\.com|adskeeper\.|clksite\.com|onclkds\.com|deloplen\.com|dolohen\.com|pushame\.com|notifpush\.com|propu\.sh|alwingulla\.com|grookilteepsou\.net|whecloud\.com|thubanoa\.com|inpagepush\.com)$/i;
 
   // Trusted OAuth / checkout / identity popups allowed on explicit user tap.
   const TRUSTED_POPUP_HOST_RE = /(?:^|\.)(?:accounts\.google\.com|appleid\.apple\.com|login\.microsoftonline\.com|login\.live\.com|github\.com|gitlab\.com|auth0\.com|okta\.com|paypal\.com|checkout\.stripe\.com|stripe\.com|razorpay\.com|discord\.com)$/i;
 
-  // Popunder / click-hijack code signatures inside dynamically registered event listeners.
-  const POPUNDER_HANDLER_RE = /(?:window\.open|popunder|popads|popcash|propeller|monetag|adsterra|exoclick|clickadu|hilltop|aclib|adcash|BetterJsPop|zfgloaded|createElement\s*\(\s*['"]a['"]\s*\)|createElement\s*\(\s*['"]form['"]\s*\)|_blank|blur\(\)\s*;\s*window\.focus)/i;
+  // Strict popunder-network-only signatures (never blocks normal jQuery/WordPress/React button handlers).
+  const POPUNDER_HANDLER_RE = /(?:popunder|popads|popcash|propellerads|monetag|adsterra|exoclick|clickadu|hilltopads|aclib|adcash|BetterJsPop|zfgloaded|blur\(\)\s*;\s*window\.focus)/i;
 
-  function notifyBlocked(kind, target) {
+  function notifyBlocked(kind, target, fullUrl) {
     try {
       window.dispatchEvent(
         new CustomEvent("shieldpad:blocked", {
-          detail: { kind, target: String(target || "").slice(0, 200) }
+          detail: {
+            kind,
+            target: String(target || "").slice(0, 200),
+            url: String(fullUrl || "").slice(0, 500)
+          }
         })
       );
     } catch (_) {
@@ -58,7 +62,6 @@
     const clean = String(hostname || "").toLowerCase().replace(/^www\./, "");
     const parts = clean.split(".");
     if (parts.length <= 2) return clean;
-    // Handle common 2-part TLDs like .co.in, .co.uk, .com.au
     const lastTwo = parts.slice(-2).join(".");
     if (/^(?:co|com|org|net|gov|edu)\.[a-z]{2}$/.test(lastTwo) && parts.length >= 3) {
       return parts.slice(-3).join(".");
@@ -115,7 +118,6 @@
     return dummy;
   }
 
-  // Track trusted user taps and snapshot the exact visible anchor under the user's finger.
   function recordUserGesture(event) {
     if (!event || !event.isTrusted) return;
     state.lastUserGestureAt = Date.now();
@@ -141,7 +143,7 @@
     window.addEventListener(evt, recordUserGesture, { capture: true, passive: true });
   });
 
-  // 1) AdGuard-style scriptlet traps: neuter common popunder loader globals before scripts use them.
+  // 1) Neuter known popunder loader globals before ad scripts initialize them.
   const POPUNDER_GLOBALS = [
     "PopAds",
     "_pop",
@@ -165,16 +167,14 @@
             return undefined;
           },
           set() {
-            notifyBlocked("popunder-global", prop);
+            notifyBlocked("popunder-global", prop, "");
           }
         });
       }
-    } catch (_) {
-      // Property may be non-configurable on some sites
-    }
+    } catch (_) {}
   }
 
-  // 2) AdGuard-style prevent-addEventListener: stop document/window click-hijacking popunder listeners.
+  // 2) Block only explicit popunder-network event listeners (never generic UI/jQuery button handlers).
   const HIJACK_EVENTS = new Set(["click", "mousedown", "mouseup", "touchstart", "touchend", "pointerdown", "pointerup"]);
   const nativeAddEventListener = EventTarget.prototype.addEventListener;
   if (typeof nativeAddEventListener === "function") {
@@ -195,7 +195,7 @@
               : "";
 
         if (fnText && POPUNDER_HANDLER_RE.test(fnText)) {
-          notifyBlocked("click-hijack-listener", type);
+          notifyBlocked("click-hijack-listener", type, "");
           return;
         }
       }
@@ -203,7 +203,7 @@
     };
   }
 
-  // 3) Strict zero-trust window.open blocker.
+  // 3) Strict zero-trust window.open blocker (reports full URL so Shield Browser can show "Allow Once").
   const nativeOpen = window.open;
   if (typeof nativeOpen === "function") {
     const guardedOpen = function (url) {
@@ -214,46 +214,39 @@
       const now = Date.now();
       const urlStr = url == null ? "" : String(url).trim();
       const parsed = parseURL(urlStr);
+      const fullHref = parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.href : "";
       const hasRecentGesture = now - state.lastUserGestureAt <= 750;
       const pageHost = window.location.hostname;
       const targetHost = parsed ? parsed.hostname : "";
       const sameSite = isSameSite(targetHost, pageHost);
       const trustedHost = targetHost ? TRUSTED_POPUP_HOST_RE.test(targetHost) : false;
 
-      // Always block known ad/popup URLs, empty/about:blank/javascript popups, and unsolicited popups.
       if (isLikelyAdOrPopupURL(urlStr)) {
-        notifyBlocked("popup-ad-url", targetHost || urlStr || "about:blank");
+        notifyBlocked("popup-ad-url", targetHost || urlStr || "about:blank", "");
         return createDummyWindow();
       }
 
       if (!hasRecentGesture) {
-        notifyBlocked("popup-unsolicited", targetHost || urlStr);
+        notifyBlocked("popup-unsolicited", targetHost || urlStr, fullHref);
         return createDummyWindow();
       }
 
-      // Block rapid popup bursts.
       if (now - state.lastAllowedPopupAt < 1800) {
-        notifyBlocked("popup-burst", targetHost || urlStr);
+        notifyBlocked("popup-burst", targetHost || urlStr, fullHref);
         return createDummyWindow();
       }
 
-      // Always allow trusted OAuth/payment popups on explicit user tap.
       if (trustedHost) {
         state.lastAllowedPopupAt = now;
         return nativeOpen.apply(this, arguments);
       }
 
-      // In Strict Mode (default ON):
-      // Block ANY cross-origin window.open UNLESS the user literally tapped a visible <a>
-      // whose href points to that exact same destination host.
-      if (state.strictMode) {
-        if (!sameSite) {
-          const matchesTappedLink =
-            Boolean(state.lastTappedAnchorHost) && isSameSite(state.lastTappedAnchorHost, targetHost);
-          if (!matchesTappedLink) {
-            notifyBlocked("popup-cross-origin", targetHost || urlStr);
-            return createDummyWindow();
-          }
+      if (state.strictMode && !sameSite) {
+        const matchesTappedLink =
+          Boolean(state.lastTappedAnchorHost) && isSameSite(state.lastTappedAnchorHost, targetHost);
+        if (!matchesTappedLink) {
+          notifyBlocked("popup-cross-origin", targetHost || urlStr, fullHref);
+          return createDummyWindow();
         }
       }
 
@@ -272,13 +265,14 @@
     }
   }
 
-  // 4) Block synthetic hidden/programmatic <a target="_blank">.click() popups (used heavily on hdhub4u/streaming sites).
+  // 4) Block synthetic hidden/detached <a target="_blank">.click() popunders while keeping real visible button clicks working.
   const nativeAnchorClick = HTMLAnchorElement.prototype.click;
   if (typeof nativeAnchorClick === "function") {
     HTMLAnchorElement.prototype.click = function () {
       if (state.enabled && state.blockPopups) {
         const href = this.getAttribute("href") || this.href || "";
         const parsed = parseURL(href);
+        const fullHref = parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.href : "";
         const targetHost = parsed ? parsed.hostname : "";
         const sameSite = isSameSite(targetHost, window.location.hostname);
         const opensNewTab = (this.target || "").toLowerCase() === "_blank";
@@ -287,19 +281,17 @@
         const isInvisible = rect.width < 2 || rect.height < 2;
 
         if (isLikelyAdOrPopupURL(href)) {
-          notifyBlocked("synthetic-link-ad", targetHost || href);
+          notifyBlocked("synthetic-link-ad", targetHost || href, "");
           return;
         }
 
-        // In Strict Mode, block ALL programmatic cross-origin a.click() calls (real user taps
-        // trigger native browser navigation without calling JS anchor.click()).
-        if (state.strictMode && !sameSite && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
-          notifyBlocked("synthetic-cross-origin-link", targetHost || href);
+        if (state.strictMode && !sameSite && (isDetached || isInvisible) && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
+          notifyBlocked("synthetic-cross-origin-link", targetHost || href, fullHref);
           return;
         }
 
         if (opensNewTab && (isDetached || isInvisible)) {
-          notifyBlocked("synthetic-hidden-link", targetHost || href);
+          notifyBlocked("synthetic-hidden-link", targetHost || href, fullHref);
           return;
         }
       }
@@ -307,7 +299,7 @@
     };
   }
 
-  // 5) Block hidden <form target="_blank">.submit() popunder bypasses (Monetag / PropellerAds / Adsterra).
+  // 5) Block hidden/detached <form target="_blank">.submit() popunders (allows real visible forms).
   const nativeFormSubmit = HTMLFormElement.prototype.submit;
   if (typeof nativeFormSubmit === "function") {
     HTMLFormElement.prototype.submit = function () {
@@ -315,15 +307,18 @@
         const action = this.getAttribute("action") || this.action || "";
         const target = (this.getAttribute("target") || this.target || "").toLowerCase();
         const parsed = parseURL(action);
+        const fullHref = parsed && (parsed.protocol === "http:" || parsed.protocol === "https:") ? parsed.href : "";
         const targetHost = parsed ? parsed.hostname : "";
         const sameSite = isSameSite(targetHost, window.location.hostname);
         const isDetached = !this.isConnected;
 
-        if (
-          isLikelyAdOrPopupURL(action) ||
-          (target === "_blank" && (!sameSite || isDetached) && !TRUSTED_POPUP_HOST_RE.test(targetHost))
-        ) {
-          notifyBlocked("form-popunder", targetHost || action);
+        if (isLikelyAdOrPopupURL(action)) {
+          notifyBlocked("form-popunder", targetHost || action, "");
+          return;
+        }
+
+        if (target === "_blank" && isDetached && !sameSite && !TRUSTED_POPUP_HOST_RE.test(targetHost)) {
+          notifyBlocked("form-popunder", targetHost || action, fullHref);
           return;
         }
       }
@@ -331,8 +326,7 @@
     };
   }
 
-  // 6) Capture-phase link guard: stop clickjacking overlays or hijacked <a target="_blank"> ad links
-  // BEFORE the browser follows a malicious overlay anchor.
+  // 6) Capture-phase guard for obvious ad links and giant invisible clickjacking <a> overlays only.
   window.addEventListener(
     "click",
     (event) => {
@@ -347,25 +341,24 @@
       if (isLikelyAdOrPopupURL(href)) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        notifyBlocked("clicked-ad-link", href);
+        notifyBlocked("clicked-ad-link", href, "");
         return;
       }
 
-      // Detect invisible / full-viewport clickjacking <a> overlay covering a real icon/button.
       const style = window.getComputedStyle(anchor);
       const rect = anchor.getBoundingClientRect();
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const isOverlayPos = style.position === "fixed" || style.position === "absolute";
-      const isTransparent = parseFloat(style.opacity || "1") <= 0.08;
+      const isTransparent = parseFloat(style.opacity || "1") <= 0.05;
       const isGiantEmpty =
         isOverlayPos &&
         vw > 0 &&
         vh > 0 &&
-        rect.width >= vw * 0.5 &&
-        rect.height >= vh * 0.5 &&
-        (anchor.textContent || "").trim().length < 15 &&
-        !anchor.querySelector("img, video, svg");
+        rect.width >= vw * 0.65 &&
+        rect.height >= vh * 0.65 &&
+        (anchor.textContent || "").trim().length < 10 &&
+        !anchor.querySelector("img, video, svg, button");
 
       if (isTransparent || isGiantEmpty) {
         const parsed = parseURL(href);
@@ -373,14 +366,14 @@
           event.preventDefault();
           event.stopImmediatePropagation();
           anchor.remove();
-          notifyBlocked("clickjack-anchor", href);
+          notifyBlocked("clickjack-anchor", href, "");
         }
       }
     },
     true
   );
 
-  // 7) Throttle abusive alert/confirm/prompt spam loops on scam pages.
+  // 7) Throttle abusive alert/confirm/prompt spam loops.
   ["alert", "confirm", "prompt"].forEach((fnName) => {
     const original = window[fnName];
     if (typeof original !== "function") return;
@@ -389,7 +382,7 @@
         const now = Date.now();
         state.dialogTimestamps = state.dialogTimestamps.filter((t) => now - t < 5000);
         if (state.dialogTimestamps.length >= 2) {
-          notifyBlocked("dialog-spam", fnName);
+          notifyBlocked("dialog-spam", fnName, "");
           return fnName === "confirm" ? false : undefined;
         }
         state.dialogTimestamps.push(now);

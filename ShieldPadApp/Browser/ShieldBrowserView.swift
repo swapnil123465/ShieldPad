@@ -42,22 +42,41 @@ struct ShieldBrowserView: View {
     }
 
     private var toolbar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Button {
                 controller.webView.goBack()
             } label: {
                 Image(systemName: "chevron.left")
                     .font(.body.weight(.semibold))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(!controller.canGoBack)
+            .opacity(controller.canGoBack ? 1.0 : 0.35)
 
             Button {
                 controller.webView.goForward()
             } label: {
                 Image(systemName: "chevron.right")
                     .font(.body.weight(.semibold))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .disabled(!controller.canGoForward)
+            .opacity(controller.canGoForward ? 1.0 : 0.35)
+
+            Button {
+                addressInput = ""
+                controller.goHome()
+            } label: {
+                Image(systemName: "house")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
 
             HStack(spacing: 6) {
                 Image(systemName: controller.strictPopupMode ? "checkmark.shield.fill" : "shield")
@@ -81,44 +100,49 @@ struct ShieldBrowserView: View {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(.secondary)
                     }
+                    .buttonStyle(.plain)
                 }
 
                 Button {
                     if controller.isLoading {
                         controller.webView.stopLoading()
-                    } else {
+                    } else if !controller.urlString.isEmpty {
                         controller.webView.reload()
                     }
                 } label: {
                     Image(systemName: controller.isLoading ? "xmark" : "arrow.clockwise")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
+            .padding(.vertical, 7)
             .background(Color(uiColor: .secondarySystemBackground))
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Button {
                 controller.toggleStrictMode()
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 5) {
                     Image(systemName: "hand.raised.fill")
                         .font(.caption)
-                    Text("\(controller.blockedCount)")
+                    Text(controller.strictPopupMode ? "Strict · \(controller.blockedCount)" : "Relaxed · \(controller.blockedCount)")
                         .font(.caption.bold())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .background(controller.strictPopupMode ? Color.blue.opacity(0.15) : Color.secondary.opacity(0.15))
+                .padding(.horizontal, 11)
+                .padding(.vertical, 8)
+                .background(controller.strictPopupMode ? Color.blue.opacity(0.16) : Color.secondary.opacity(0.16))
                 .foregroundStyle(controller.strictPopupMode ? .blue : .secondary)
                 .clipShape(Capsule())
             }
+            .buttonStyle(.plain)
             .help("Toggle Strict Popup Shield")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(Color(uiColor: .systemBackground))
         .overlay(Divider(), alignment: .bottom)
     }

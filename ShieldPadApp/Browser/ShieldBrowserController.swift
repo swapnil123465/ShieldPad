@@ -79,7 +79,7 @@ final class ShieldBrowserController: NSObject, ObservableObject {
             ucc.addUserScript(guardScript)
         }
 
-        // 2) Bridge blocked-popup events back to Swift + strip transparent clickjacking overlays.
+        // 2) Bridge blocked-popup events (including target URL for "Allow Once") + strip ONLY truly empty transparent tap-traps.
         let bridgeSource = """
         (() => {
           window.addEventListener('shieldpad:blocked', (e) => {
@@ -87,7 +87,8 @@ final class ShieldBrowserController: NSObject, ObservableObject {
               window.webkit.messageHandlers.shieldPadBridge.postMessage({
                 type: 'blocked',
                 kind: (e.detail && e.detail.kind) || 'popup',
-                target: (e.detail && e.detail.target) || ''
+                target: (e.detail && e.detail.target) || '',
+                url: (e.detail && e.detail.url) || ''
               });
             } catch (_) {}
           });
@@ -96,23 +97,24 @@ final class ShieldBrowserController: NSObject, ObservableObject {
             if (!document.body) return;
             const vw = window.innerWidth, vh = window.innerHeight;
             if (vw <= 0 || vh <= 0) return;
-            const nodes = document.querySelectorAll('body > a, body > div, body > aside, a[target="_blank"], div[style*="fixed"], div[style*="z-index"]');
+            const nodes = document.querySelectorAll('body > a, a[target="_blank"], div[style*="z-index"]');
             for (const el of nodes) {
               const s = window.getComputedStyle(el);
               if (s.display === 'none' || s.visibility === 'hidden' || s.pointerEvents === 'none') continue;
               if (s.position !== 'fixed' && s.position !== 'absolute') continue;
               const z = parseInt(s.zIndex, 10);
-              if (Number.isNaN(z) || z < 10) continue;
+              if (Number.isNaN(z) || z < 100) continue;
               const r = el.getBoundingClientRect();
-              if (r.width < vw * 0.5 || r.height < vh * 0.5) continue;
+              if (r.width < vw * 0.65 || r.height < vh * 0.65) continue;
               const op = parseFloat(s.opacity || '1');
               const transparentBg = s.backgroundColor === 'rgba(0, 0, 0, 0)' || s.backgroundColor === 'transparent';
               const textLen = (el.textContent || '').trim().length;
-              const hasForm = Boolean(el.querySelector('input, textarea, select, form, video'));
-              if (!hasForm && (op <= 0.08 || (transparentBg && textLen < 20))) {
+              // Never remove containers that hold real site buttons, links, inputs, images, or video players.
+              const hasRealContent = Boolean(el.querySelector('a, button, input, textarea, select, form, video, img'));
+              if (!hasRealContent && (op <= 0.05 || (transparentBg && textLen < 10))) {
                 el.remove();
                 try {
-                  window.webkit.messageHandlers.shieldPadBridge.postMessage({ type: 'blocked', kind: 'overlay', target: '' });
+                  window.webkit.messageHandlers.shieldPadBridge.postMessage({ type: 'blocked', kind: 'overlay', target: '', url: '' });
                 } catch (_) {}
               }
             }
@@ -248,6 +250,13 @@ final class ShieldBrowserController: NSObject, ObservableObject {
         lastBlockedPopupReason = nil
     }
 
+    func goHome() {
+        webView.stopLoading()
+        urlString = ""
+        currentTitle = "Shield Browser"
+        dismissToast()
+    }
+
     func toggleStrictMode() {
         strictPopupMode.toggle()
         let js = "window.dispatchEvent(new CustomEvent('shieldpad:config', { detail: { enabled: true, blockPopups: true, strictMode: \(strictPopupMode ? "true" : "false") } }));"
@@ -359,27 +368,11 @@ extension ShieldBrowserController: WKNavigationDelegate {
                 return
             }
 
-            // Block top-level redirects to known ad/popunder networks.
+            // Block top-level redirects to known ad/popunder networks (while keeping normal links & download buttons working).
             if Self.isKnownAdHost(host) {
                 recordBlockedPopup(url: url, reason: host)
                 decisionHandler(.cancel)
                 return
-            }
-
-            // Block sneaky script-driven cross-origin redirects (popunder replacing current tab)
-            // when the user didn't directly click a link to that host.
-            if strictPopupMode,
-               navigationAction.navigationType == .other,
-               let currentHost = webView.url?.host?.lowercased(),
-               !currentHost.isEmpty,
-               Self.rootDomain(of: currentHost) != Self.rootDomain(of: host) {
-                // Allow standard OAuth / SSO redirects
-                let authHosts = ["accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "github.com"]
-                if !authHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") }) {
-                    recordBlockedPopup(url: url, reason: host)
-                    decisionHandler(.cancel)
-                    return
-                }
             }
         }
 
@@ -394,7 +387,16 @@ extension ShieldBrowserController: WKScriptMessageHandler {
               (body["type"] as? String) == "blocked" else {
             return
         }
-        blockedCount += 1
+
+        if let urlStr = body["url"] as? String,
+           !urlStr.isEmpty,
+           let parsed = URL(string: urlStr),
+           let host = parsed.host,
+           !Self.isKnownAdHost(host) {
+            recordBlockedPopup(url: parsed, reason: host)
+        } else {
+            blockedCount += 1
+        }
     }
 }
 

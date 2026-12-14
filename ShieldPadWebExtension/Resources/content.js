@@ -182,13 +182,13 @@
       }
     }
 
-    // 2) Neutralize transparent/empty clickjacking overlays (even with low z-index >= 10)
+    // 2) Neutralize ONLY truly empty transparent clickjacking overlays (never remove containers holding real buttons)
     if (config.blockPopups || config.blockCosmetic) {
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       if (vw > 0 && vh > 0) {
         const candidates = document.querySelectorAll(
-          "body > a, body > div, body > aside, body > section, a[target='_blank'], div[style*='fixed'], div[style*='z-index']"
+          "body > a, a[target='_blank'], div[style*='z-index']"
         );
         for (const el of candidates) {
           if (el.id && el.id.startsWith("shieldpad-")) continue;
@@ -197,10 +197,10 @@
           if (style.position !== "fixed" && style.position !== "absolute") continue;
 
           const zIndex = parseInt(style.zIndex, 10);
-          if (Number.isNaN(zIndex) || zIndex < 10) continue;
+          if (Number.isNaN(zIndex) || zIndex < 100) continue;
 
           const rect = el.getBoundingClientRect();
-          const coversLargeArea = rect.width >= vw * 0.5 && rect.height >= vh * 0.5;
+          const coversLargeArea = rect.width >= vw * 0.65 && rect.height >= vh * 0.65;
           if (!coversLargeArea) continue;
 
           const opacity = parseFloat(style.opacity || "1");
@@ -208,17 +208,15 @@
             style.backgroundColor === "rgba(0, 0, 0, 0)" ||
             style.backgroundColor === "transparent";
           const textLen = (el.textContent || "").trim().length;
-          const hasInteractiveForm = Boolean(el.querySelector("input, textarea, select, form, video"));
+          const hasRealContent = Boolean(el.querySelector("a, button, input, textarea, select, form, video, img"));
 
-          // Transparent clickjacking trap sitting on top of the page (huge streaming-site trick)
-          if (!hasInteractiveForm && (opacity <= 0.08 || (isTransparentBg && textLen < 20))) {
+          if (!hasRealContent && (opacity <= 0.05 || (isTransparentBg && textLen < 10))) {
             el.remove();
             removed += 1;
             unlockBodyScroll();
             continue;
           }
 
-          // Obvious ad/interstitial/anti-adblock overlay
           const marker = `${el.id || ""} ${typeof el.className === "string" ? el.className : ""}`;
           if (
             zIndex >= 500 &&
