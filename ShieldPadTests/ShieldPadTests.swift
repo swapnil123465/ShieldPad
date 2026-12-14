@@ -76,8 +76,17 @@ final class ShieldPadTests: XCTestCase {
 
         controller.webView.loadHTMLString(html, baseURL: URL(string: "https://hdhub4u.example/"))
 
-        // Wait briefly for initial DOM load
-        try await Task.sleep(nanoseconds: 1_000_000_000)
+        // Wait cleanly until the cold Simulator WKWebView finishes executing the page script (up to 15s).
+        var isReady = false
+        for _ in 0..<60 {
+            if let ready = try? await controller.webView.evaluateJavaScript("typeof window.runPopupAttacks === 'function'") as? Bool,
+               ready {
+                isReady = true
+                break
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
+        XCTAssertTrue(isReady, "Timed out waiting for test HTML page to load in WKWebView")
 
         let result = try await controller.webView.evaluateJavaScript("window.runPopupAttacks();")
         XCTAssertEqual(result as? Bool, true)

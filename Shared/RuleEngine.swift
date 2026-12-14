@@ -237,9 +237,11 @@ enum RuleEngine {
         "adsafeprotected.com"
     ]
 
-    // Generic third-party ad URL patterns (safe WebKit DFA regex subset).
+    // Generic third-party ad URL patterns (strict WebKit URLFilterParser subset: NO | alternation).
     static let genericAdURLPatterns: [String] = [
-        "^https?://[^/]+/ads/[a-z0-9._-]+\\.(js|html|php)",
+        "^https?://[^/]+/ads/[a-z0-9._-]+\\.js",
+        "^https?://[^/]+/ads/[a-z0-9._-]+\\.html",
+        "^https?://[^/]+/ads/[a-z0-9._-]+\\.php",
         "^https?://[^/]+/adserver/",
         "^https?://[^/]+/adsystem/",
         "^https?://[^/]+/popunder",

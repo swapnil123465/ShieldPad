@@ -67,6 +67,7 @@ HOSTNAME_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:
 ADBLOCK_DOMAIN_LINE_RE = re.compile(r"^\|\|([a-z0-9.-]+)\^(?:\$([a-z0-9,=~_-]+))?$")
 
 FORBIDDEN_REGEX_PATTERNS = [
+    (r"\|", "Alternation | (disjunction) is not supported by Apple WebKit Content Blocker"),
     (r"\(\?[=!<:]", "Lookaround or non-capturing group not supported by WebKit Content Blocker"),
     (r"\{\d+(,\d*)?\}", "Quantifier {m,n} not supported by WebKit Content Blocker"),
     (r"\\[1-9]", "Backreferences not supported by WebKit Content Blocker"),
